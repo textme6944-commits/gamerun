@@ -2352,9 +2352,10 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             val bx = x + 8f * u
             paint.color = Color.rgb(70, 70, 76)
             c.drawRect(bx + 6f * u, groundY - 16f * u, bx + 7.2f * u, groundY, paint)
-            rect.set(bx, groundY - 27f * u, bx + 14f * u, groundY - 16f * u)
+            rect.set(bx - 2f * u, groundY - 27f * u, bx + 16f * u, groundY - 16f * u)
             panel(c, rect, 0.8f * u, Color.rgb(16, 22, 34), NEON)
-            drawText(c, "STREET COMMANDO", rect.centerX(), rect.centerY() + 1f * u, 2.1f * u, NEON)
+            drawText(c, "STREET", rect.centerX(), rect.centerY() - 0.6f * u, 2.4f * u, Color.WHITE)
+            drawText(c, "COMMANDO", rect.centerX(), rect.centerY() + 2.6f * u, 2.4f * u, NEON)
         } else if (r > 0.3f) {
             paint.color = Color.rgb(20, 120, 70)
             rect.set(x + 8f * u, groundY - 22f * u, x + 20f * u, groundY - 15f * u)
@@ -3081,7 +3082,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         drawText(c, "● " + coinCount, w / 2f + 26f * u, 9f * u, 3.4f * u, Color.rgb(255, 214, 40), Paint.Align.LEFT)
         if (combo > 1 && comboT > 0f) {
             val pulse = 1f + 0.08f * sin(time * 12f)
-            drawText(c, tr("ترکیب ", "COMBO ") + "x" + combo, w / 2f, 20f * u, 4.4f * u * pulse, Color.rgb(255, 210, 0))
+            drawText(c, tr("ترکیب ", "COMBO ") + "x" + combo, w / 2f, (if (vehicle != null) 27f else 20f) * u, 4.4f * u * pulse, Color.rgb(255, 210, 0))
         }
         if (countdownT > 0f && state == State.PLAY) {
             val n = countdownT.toInt() + 1
