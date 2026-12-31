@@ -31,7 +31,7 @@ import kotlin.random.Random
  */
 class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback, Runnable {
 
-    private enum class State { MENU, SETTINGS, ARMORY, PLAY, PAUSE, OVER, LAYOUT }
+    private enum class State { MENU, SETTINGS, ARMORY, PLAY, PAUSE, OVER, LAYOUT, SCORES }
 
     private enum class Biome(
         val fa: String, val en: String, val skyTop: Int, val skyBottom: Int,
@@ -110,6 +110,20 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
     }
 
     private class UiBtn(val id: Int, val r: RectF)
+
+    private class Particle(var x: Float, var y: Float, var vx: Float, var vy: Float, val life: Float, val color: Int, val size: Float, val grav: Float) {
+        var t = 0f
+    }
+
+    private class FloatText(var x: Float, var y: Float, val text: String, val color: Int) {
+        var t = 0f
+    }
+
+    private class Coin(var x: Float, val y: Float) {
+        var taken = false
+    }
+
+    private class ScoreEntry(val name: String, val score: Int, val stage: Int, val date: String)
 
     companion object {
         private const val P_VEHICLE = 0
@@ -244,6 +258,19 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
     private val stars = ArrayList<Star>()
     private val grenadesInAir = ArrayList<Grenade>()
     private val blasts = ArrayList<Blast>()
+    private val particles = ArrayList<Particle>()
+    private val floats = ArrayList<FloatText>()
+    private val coins = ArrayList<Coin>()
+    private val scores = ArrayList<ScoreEntry>()
+    private var coinCount = 0
+    private var nextCoins = 0f
+    private var combo = 0
+    private var comboT = 0f
+    private var hurtT = 0f
+    private var countdownT = 0f
+    private var lastName = ""
+    private var scoreReturn = State.MENU
+    private var newRank = -1
 
     init {
         holder.addCallback(this)
@@ -259,6 +286,8 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         hudAlpha = prefs.getFloat("hudAlpha", 0.9f).coerceIn(0.2f, 1f)
         hudScale = prefs.getFloat("hudScale", 1f).coerceIn(0.7f, 1.5f)
         for (i in ctrlPos.indices) ctrlPos[i] = prefs.getFloat("ctrl$i", DEFAULT_POS[i])
+        lastName = prefs.getString("lastName", "") ?: ""
+        loadScores()
         sound.sfxOn = soundOn
         sound.musicOn = musicOn
         unlockedMask = prefs.getInt("unlocked", 1) or 1
@@ -347,6 +376,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                 State.PAUSE -> { state = State.PLAY; true }
                 State.SETTINGS -> { saveSettings(); state = settingsReturn; true }
                 State.LAYOUT -> { saveLayout(); state = State.SETTINGS; true }
+                State.SCORES -> { state = scoreReturn; true }
                 State.ARMORY, State.OVER -> { state = State.MENU; true }
                 State.MENU -> false
             }
@@ -612,6 +642,8 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             64 -> { DEFAULT_POS.copyInto(ctrlPos); hudAlpha = 0.9f; hudScale = 1f }
             65 -> { saveLayout(); state = State.SETTINGS }
             30 -> { state = State.PLAY; sound.startMusic() }
+            29 -> { scoreReturn = state; state = State.SCORES }
+            70 -> state = scoreReturn
             31 -> { settingsReturn = State.PAUSE; state = State.SETTINGS }
             32 -> { state = State.MENU; sound.stopAll() }
             40 -> reset()
@@ -654,6 +686,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
 
     /** fire straight ahead from the muzzle */
     private fun tryShoot() {
+        if (countdownT > 0f) return
         if (cooldownT > 0f || reloadT > 0f) return
         val i = weapon.ordinal
         if (mags[i] <= 0) {
@@ -663,6 +696,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         cooldownT = weapon.cooldown
         if (inCover) exposedT = 0.8f
         muzzleFlashT = 0.06f
+        if (particles.size < 220) particles.add(Particle(playerX + 2f * u, muzzleY, -15f * u - rnd.nextFloat() * 10f * u, -40f * u - rnd.nextFloat() * 20f * u, 0.6f, Color.rgb(230, 180, 60), 0.5f * u, 200f * u))
         val sy = if (inCover) groundY - 10.4f * u else muzzleY
         val sx = playerX + weapon.length * u
         val sp = 260f * u
@@ -690,6 +724,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         if (e.dead) return
         e.hp -= dmg
         e.flash = 0.12f
+        burst(e.x - 2f * u, groundY - 11f * u, 4, Color.rgb(255, 200, 80), 60f)
         if (e.hp <= 0) kill(e)
     }
 
@@ -698,7 +733,13 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         e.dead = true
         e.flash = 0.15f
         kills++
-        points += if (e.boss) 300 else 100
+        if (comboT > 0f) combo = min(5, combo + 1) else combo = 1
+        comboT = 2.5f
+        val gain = (if (e.boss) 300 else 100) * combo
+        points += gain
+        floats.add(FloatText(e.x, groundY - 24f * u, "+" + gain + if (combo > 1) "  x$combo" else "", if (combo > 1) Color.rgb(255, 210, 0) else Color.WHITE))
+        burst(e.x, groundY - 10f * u, 12, if (e.boss) Color.rgb(170, 80, 220) else Color.rgb(70, 130, 255), 70f)
+        burst(e.x, groundY - 10f * u, 6, Color.rgb(255, 170, 40), 90f)
         if (e.boss) showMessage(tr("فرمانده نابود شد! +300", "Commander down! +300"))
         if (e.captor) {
             if (girlIdx != NO_GIRL && girlHelp) {
@@ -740,6 +781,8 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
     private fun explode(x: Float, y: Float) {
         blasts.add(Blast(x, y))
         sound.play(Sound.BOOM)
+        burst(x, y, 16, Color.rgb(255, 140, 30), 120f)
+        burst(x, y, 10, Color.rgb(80, 70, 60), 80f)
         shake = 12f
         buzz(40)
         val r = 18f * u
@@ -777,6 +820,9 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         nextSupply = dist + 110f; nextBerm = dist + 330f
         firePointer = -1; crouchPointer = -1; pickerOpen = false
         platforms.clear(); mines.clear(); platform = null
+        particles.clear(); floats.clear(); coins.clear()
+        coinCount = 0; combo = 0; comboT = 0f; hurtT = 0f; countdownT = 3f; newRank = -1
+        nextCoins = dist + 25f
         nextPlatform = dist + 90f
         sound.startMusic()
         girlIdx = NO_GIRL; girlNextT = 5f
@@ -846,6 +892,17 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
 
         for (b in blasts) b.t += dt
         blasts.removeAll { it.t > 0.6f }
+        updateFx(dt)
+        if (countdownT > 0f) {
+            countdownT -= dt
+            if (countdownT > 0f) return
+            showMessage(tr("برو! برو! برو!", "GO! GO! GO!"))
+        }
+        if (comboT > 0f) {
+            comboT -= dt
+            if (comboT <= 0f) combo = 0
+        }
+        if (hurtT > 0f) hurtT -= dt
 
         val prevStage = stage()
         val dx = if (inCover) 0f else speed() * dt
@@ -886,6 +943,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             }
         }
         if (py >= groundY) {
+            if (!onGround && vy > 60f * u) burst(playerX, groundY, 6, Color.rgb(200, 190, 170), 40f)
             py = groundY
             vy = 0f
             onGround = true
@@ -944,6 +1002,8 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         for (p in platforms) p.x -= dx
         updateMines(dt, dx)
         for (s in stars) s.x -= dx
+        for (cn in coins) cn.x -= dx
+        for (f in floats) f.x -= dx
         for (b in blasts) b.x -= dx
         berm?.let { it.x -= dx }
         val git = grenadesInAir.iterator()
@@ -980,6 +1040,10 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                 if (dist >= nextPickup) {
                     spawnVehicle()
                     nextPickup = dist + 150f + rnd.nextFloat() * 110f
+                }
+                if (dist >= nextCoins) {
+                    spawnCoins()
+                    nextCoins = dist + 45f + rnd.nextFloat() * 40f
                 }
                 if (dist >= nextSupply) {
                     spawnSupply(w + 8f * u)
@@ -1123,7 +1187,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                     onGround = false
                 } else if (vehicle == VType.CAR) {
                     points += 20
-                    shake = 6f
+                    burst(o.x + o.w / 2f, groundY - o.h / 2f, 8, Color.rgb(255, 170, 40), 70f)
                     o.x = -10000f
                 } else {
                     hitPlayer()
@@ -1176,6 +1240,17 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         enemies.removeAll { it.x < off || (it.dead && it.deadT > 1.5f) }
         pickups.removeAll { it.taken || it.x < off }
         stars.removeAll { it.taken || it.x < off }
+        val cTop = riderFeet() - 17f * u
+        for (cn in coins) {
+            if (!cn.taken && abs(cn.x - playerX) < 4f * u && cn.y > cTop - 2f * u && cn.y < py + 2f * u) {
+                cn.taken = true
+                coinCount++
+                points += 10
+                sound.play(Sound.PICK, 0.35f)
+                burst(cn.x, cn.y, 4, Color.rgb(255, 220, 60), 40f)
+            }
+        }
+        coins.removeAll { it.taken || it.x < off }
     }
 
     private fun updateGirl(dt: Float) {
@@ -1212,9 +1287,10 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
 
     private fun hitPlayer() {
         if (invuln > 0f) return
-        shake = 10f
-        buzz(120)
+        if (vehicle == null) shake = 10f
+        buzz(if (vehicle == null) 120L else 40L)
         sound.play(Sound.HIT)
+        hurtT = 0.45f
         val v = vehicle
         if (v != null) {
             showMessage(v.title() + tr(" از دست رفت!", " destroyed!"))
@@ -1234,6 +1310,8 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                 best = score()
                 prefs.edit().putInt("best", best).apply()
             }
+            val sc = score()
+            if (sc > 0 && (scores.size < 10 || sc > scores.last().score)) askName(sc, stage())
         }
     }
 
@@ -1289,6 +1367,113 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             val x = playerX + 22f * u + i * 9f * u
             val y = groundY - 26f * u - sin(i / 4f * PI.toFloat()) * 12f * u
             stars.add(Star(x, y))
+        }
+    }
+
+    private fun burst(x: Float, y: Float, n: Int, color: Int, spd: Float) {
+        for (i in 0 until n) {
+            if (particles.size >= 240) return
+            val a = rnd.nextFloat() * 2f * PI.toFloat()
+            val v = (0.4f + rnd.nextFloat()) * spd * u
+            particles.add(Particle(x, y, cos(a) * v, sin(a) * v - 20f * u, 0.35f + rnd.nextFloat() * 0.35f, color, (0.4f + rnd.nextFloat() * 0.6f) * u, 160f * u))
+        }
+    }
+
+    private fun updateFx(dt: Float) {
+        val it = particles.iterator()
+        while (it.hasNext()) {
+            val p = it.next()
+            p.t += dt
+            p.vy += p.grav * dt
+            p.x += p.vx * dt
+            p.y += p.vy * dt
+            if (p.y > groundY + 1f * u) {
+                p.y = groundY + 1f * u
+                p.vy *= -0.3f
+                p.vx *= 0.6f
+            }
+            if (p.t >= p.life) it.remove()
+        }
+        val ft = floats.iterator()
+        while (ft.hasNext()) {
+            val f = ft.next()
+            f.t += dt
+            f.y -= 14f * u * dt
+            if (f.t > 1.1f) ft.remove()
+        }
+    }
+
+    private fun spawnCoins() {
+        val n = 5 + rnd.nextInt(4)
+        val arc = rnd.nextBoolean()
+        val x0 = w + 6f * u
+        for (i in 0 until n) {
+            val t = i / (n - 1f)
+            val y = if (arc) groundY - 6f * u - sin(t * PI.toFloat()) * 14f * u else groundY - 6f * u
+            coins.add(Coin(x0 + i * 6f * u, y))
+        }
+    }
+
+    private fun loadScores() {
+        scores.clear()
+        val raw = prefs.getString("scores", "") ?: ""
+        for (line in raw.split("\n")) {
+            val p = line.split("\t")
+            if (p.size >= 4) {
+                val sc = p[1].toIntOrNull() ?: continue
+                scores.add(ScoreEntry(p[0], sc, p[2].toIntOrNull() ?: 1, p[3]))
+            }
+        }
+        scores.sortByDescending { it.score }
+    }
+
+    private fun saveScores() {
+        val sb = StringBuilder()
+        for (e in scores) {
+            sb.append(e.name.replace("\t", " ").replace("\n", " ")).append('\t').append(e.score).append('\t').append(e.stage).append('\t').append(e.date).append('\n')
+        }
+        prefs.edit().putString("scores", sb.toString()).putString("lastName", lastName).apply()
+    }
+
+    private fun addScore(name: String, sc: Int, st: Int) {
+        val df = java.text.SimpleDateFormat("yyyy/MM/dd HH:mm", java.util.Locale.US)
+        val entry = ScoreEntry(name.ifBlank { tr("بی‌نام", "Player") }.take(16), sc, st, df.format(java.util.Date()))
+        scores.add(entry)
+        scores.sortByDescending { it.score }
+        while (scores.size > 10) scores.removeAt(scores.size - 1)
+        newRank = scores.indexOf(entry)
+        saveScores()
+    }
+
+    private fun askName(sc: Int, st: Int) {
+        post {
+            try {
+                val act = context as? android.app.Activity ?: return@post
+                if (act.isFinishing) return@post
+                val input = android.widget.EditText(act)
+                input.setSingleLine()
+                input.setText(lastName)
+                input.hint = tr("اسمت رو بنویس", "Your name")
+                input.filters = arrayOf(android.text.InputFilter.LengthFilter(16))
+                val pad = (16 * resources.displayMetrics.density).toInt()
+                val box = android.widget.FrameLayout(act)
+                box.setPadding(pad, pad / 2, pad, 0)
+                box.addView(input)
+                android.app.AlertDialog.Builder(act)
+                    .setTitle(tr("رکورد جدید! ", "New record! ") + sc)
+                    .setMessage(tr("اسمت رو برای جدول رکوردها وارد کن", "Enter your name for the leaderboard"))
+                    .setView(box)
+                    .setCancelable(false)
+                    .setPositiveButton(tr("ثبت", "Save")) { _, _ ->
+                        synchronized(lock) {
+                            lastName = input.text.toString().trim()
+                            addScore(lastName, sc, st)
+                        }
+                    }
+                    .setNegativeButton(tr("بی‌خیال", "Skip"), null)
+                    .show()
+            } catch (e: Exception) {
+            }
         }
     }
 
@@ -1474,6 +1659,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         for (m in mines) drawMine(c, m)
         for (p in pickups) drawPickup(c, p)
         for (s in stars) drawStar(c, s)
+        for (cn in coins) drawCoin(c, cn)
         for (e in enemies) drawEnemy(c, e)
         drawPlayer(c)
         berm?.let { drawBerm(c, it.x, 16f * u, 3) }
@@ -1495,7 +1681,23 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             c.drawCircle(b.x, b.y, (3f + p * 7f) * u, paint)
         }
         c.restore()
+        for (p in particles) {
+            val a = (255 * (1f - p.t / p.life)).toInt().coerceIn(0, 255)
+            paint.color = alpha(p.color, a)
+            c.drawCircle(p.x, p.y, p.size, paint)
+        }
+        for (f in floats) {
+            val a = (255 * (1f - f.t / 1.1f)).toInt().coerceIn(0, 255)
+            drawText(c, f.text, f.x, f.y, 3.6f * u, alpha(f.color, a))
+        }
         c.drawRect(0f, 0f, w, h, vignettePaint)
+        if (hurtT > 0f) {
+            paint.color = Color.argb((110 * hurtT / 0.45f).toInt().coerceIn(0, 255), 255, 0, 0)
+            c.drawRect(0f, 0f, w, 3f * u, paint)
+            c.drawRect(0f, h - 3f * u, w, h, paint)
+            c.drawRect(0f, 0f, 3f * u, h, paint)
+            c.drawRect(w - 3f * u, 0f, w, h, paint)
+        }
 
         when (state) {
             State.PLAY -> {
@@ -1508,7 +1710,60 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             State.ARMORY -> drawArmory(c)
             State.OVER -> { drawHud(c, bio); drawOver(c) }
             State.LAYOUT -> drawLayout(c)
+            State.SCORES -> drawScores(c)
         }
+    }
+
+    private fun drawCoin(c: Canvas, cn: Coin) {
+        if (cn.x > w + 5f * u) return
+        val sx = abs(cos(time * 4f + cn.x * 0.02f))
+        val r = 1.8f * u
+        paint.color = Color.argb(70, 255, 210, 0)
+        c.drawCircle(cn.x, cn.y, r * 1.8f, paint)
+        paint.color = Color.rgb(200, 140, 0)
+        rect2.set(cn.x - r * max(0.2f, sx), cn.y - r, cn.x + r * max(0.2f, sx), cn.y + r)
+        c.drawOval(rect2, paint)
+        paint.color = Color.rgb(255, 214, 40)
+        rect2.set(cn.x - r * max(0.15f, sx) * 0.8f, cn.y - r * 0.8f, cn.x + r * max(0.15f, sx) * 0.8f, cn.y + r * 0.8f)
+        c.drawOval(rect2, paint)
+    }
+
+    private fun drawScores(c: Canvas) {
+        dim(c, 200)
+        drawText(c, tr("جدول رکوردها", "Leaderboard"), w / 2f, h * 0.12f, 6.5f * u, Color.WHITE)
+        val tw = min(110f * u, w * 0.8f)
+        val left = w / 2f - tw / 2f
+        rect.set(left, h * 0.16f, left + tw, h * 0.16f + 62f * u)
+        panel(c, rect, 3f * u, PANEL, Color.argb(120, 0, 229, 255))
+        val rowH = 5.6f * u
+        var y = h * 0.16f + 6f * u
+        val rtl = lang == 0
+        fun col(f: Float) = if (rtl) left + tw * (1f - f) else left + tw * f
+        val al = if (rtl) Paint.Align.RIGHT else Paint.Align.LEFT
+        drawText(c, "#", col(0.05f), y, 2.8f * u, NEON, al)
+        drawText(c, tr("نام", "Name"), col(0.12f), y, 2.8f * u, NEON, al)
+        drawText(c, tr("امتیاز", "Score"), col(0.45f), y, 2.8f * u, NEON, al)
+        drawText(c, tr("مرحله", "Stage"), col(0.62f), y, 2.8f * u, NEON, al)
+        drawText(c, tr("تاریخ", "Date"), col(0.74f), y, 2.8f * u, NEON, al)
+        y += rowH
+        if (scores.isEmpty()) {
+            drawText(c, tr("هنوز رکوردی ثبت نشده", "No records yet"), w / 2f, y + 10f * u, 3.4f * u, Color.argb(200, 255, 255, 255))
+        }
+        for ((i, e) in scores.withIndex()) {
+            val color = when {
+                i == newRank -> Color.rgb(255, 210, 0)
+                i == 0 -> Color.rgb(255, 230, 120)
+                else -> Color.WHITE
+            }
+            drawText(c, (i + 1).toString(), col(0.05f), y, 3f * u, color, al)
+            drawText(c, e.name, col(0.12f), y, 3f * u, color, al)
+            drawText(c, e.score.toString(), col(0.45f), y, 3f * u, color, al)
+            drawText(c, e.stage.toString(), col(0.62f), y, 3f * u, color, al)
+            drawText(c, e.date, col(0.74f), y, 2.6f * u, Color.argb(200, 220, 230, 255), al)
+            y += rowH
+        }
+        rect.set(w / 2f - 18f * u, h * 0.16f + 64f * u, w / 2f + 18f * u, h * 0.16f + 73f * u)
+        button(c, 70, rect, tr("بازگشت", "Back"), NEON, true)
     }
 
     private fun drawPlatform(c: Canvas, p: Platform) {
@@ -2223,6 +2478,12 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         c.drawOval(rect2, paint)
     }
 
+    private fun outline(c: Canvas, r: RectF, radius: Float, a: Int) {
+        line.color = Color.argb(a * 220 / 255, 0, 0, 0)
+        line.strokeWidth = 0.45f * u
+        c.drawRoundRect(r, radius, radius, line)
+    }
+
     private fun drawObstacle(c: Canvas, o: Obstacle) {
         if (o.x > w + 20f * u || o.x < -20f * u) return
         val alphaV = if (o.hit && o.kind != 4) 130 else 255
@@ -2231,64 +2492,79 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         rect.set(o.x, top, o.x + o.w, groundY)
         when (o.kind) {
             0 -> {
-                paint.color = Color.argb(alphaV, 200, 36, 28)
+                // explosive barrel: bright red with yellow hazard bands
+                paint.color = Color.argb(alphaV, 235, 20, 20)
                 c.drawRoundRect(rect, u, u, paint)
-                paint.color = Color.argb(alphaV, 240, 80, 60)
-                c.drawRect(o.x + o.w * 0.15f, top + 0.5f * u, o.x + o.w * 0.35f, groundY - 0.5f * u, paint)
-                paint.color = Color.argb(alphaV, 120, 20, 15)
-                c.drawRect(o.x, top + o.h * 0.25f, o.x + o.w, top + o.h * 0.33f, paint)
-                c.drawRect(o.x, top + o.h * 0.67f, o.x + o.w, top + o.h * 0.75f, paint)
+                paint.color = Color.argb(alphaV, 255, 110, 90)
+                c.drawRect(o.x + o.w * 0.15f, top + 0.5f * u, o.x + o.w * 0.3f, groundY - 0.5f * u, paint)
                 paint.color = Color.argb(alphaV, 255, 220, 0)
-                c.drawCircle(o.x + o.w / 2f, top + o.h * 0.5f, 0.9f * u, paint)
+                c.drawRect(o.x, top + o.h * 0.22f, o.x + o.w, top + o.h * 0.32f, paint)
+                c.drawRect(o.x, top + o.h * 0.68f, o.x + o.w, top + o.h * 0.78f, paint)
+                drawText(c, "☢", o.x + o.w / 2f, top + o.h * 0.6f, 2.6f * u, Color.argb(alphaV, 20, 20, 20))
+                outline(c, rect, u, alphaV)
             }
             1 -> {
-                box3d(c, o.x, top, o.w, groundY, Color.rgb(160, 112, 62), 1.6f * u)
-                line.color = Color.argb(alphaV, 100, 66, 32)
+                // bright orange crate
+                box3d(c, o.x, top, o.w, groundY, Color.rgb(255, 140, 0), 1.6f * u)
+                line.color = Color.argb(alphaV, 140, 60, 0)
                 line.strokeWidth = 0.6f * u
-                c.drawRect(rect, line)
                 c.drawLine(o.x, top, o.x + o.w, groundY, line)
                 c.drawLine(o.x + o.w, top, o.x, groundY, line)
+                outline(c, rect, 0f, alphaV)
             }
             2 -> {
-                paint.color = Color.argb(alphaV, 186, 186, 180)
+                // yellow/black hazard barrier
+                paint.color = Color.argb(alphaV, 255, 205, 0)
                 path.reset()
                 path.moveTo(o.x, groundY)
-                path.lineTo(o.x + o.w * 0.2f, top)
-                path.lineTo(o.x + o.w * 0.8f, top)
+                path.lineTo(o.x + o.w * 0.15f, top)
+                path.lineTo(o.x + o.w * 0.85f, top)
                 path.lineTo(o.x + o.w, groundY)
                 path.close()
                 c.drawPath(path, paint)
-                paint.color = Color.argb(alphaV, 140, 140, 136)
-                path.reset()
-                path.moveTo(o.x + o.w * 0.8f, top)
-                path.lineTo(o.x + o.w, groundY)
-                path.lineTo(o.x + o.w * 0.7f, groundY)
-                path.close()
-                c.drawPath(path, paint)
-                paint.color = Color.argb(alphaV, 240, 120, 30)
-                c.drawRect(o.x + o.w * 0.2f, top + 1f * u, o.x + o.w * 0.8f, top + 2f * u, paint)
+                c.save()
+                c.clipPath(path)
+                paint.color = Color.argb(alphaV, 20, 20, 20)
+                var sx = o.x - o.h
+                while (sx < o.x + o.w) {
+                    val p2 = Path()
+                    p2.moveTo(sx, groundY); p2.lineTo(sx + 1.6f * u, groundY)
+                    p2.lineTo(sx + 1.6f * u + o.h, top); p2.lineTo(sx + o.h, top); p2.close()
+                    c.drawPath(p2, paint)
+                    sx += 3.6f * u
+                }
+                c.restore()
+                line.color = Color.argb(alphaV, 0, 0, 0)
+                line.strokeWidth = 0.45f * u
+                c.drawPath(path, line)
+                paint.color = Color.argb(if ((time * 4f).toInt() % 2 == 0) 255 else 90, 255, 60, 40)
+                c.drawCircle(o.x + o.w / 2f, top - 0.8f * u, 0.8f * u, paint)
             }
             3 -> {
+                // tire stack painted white/red
                 val th = o.h / 3f
                 for (i in 0 until 3) {
-                    paint.color = Color.argb(alphaV, 26, 26, 28)
                     rect.set(o.x, groundY - (i + 1) * th, o.x + o.w, groundY - i * th + 0.3f * u)
+                    paint.color = Color.argb(alphaV, 22, 22, 24)
                     c.drawOval(rect, paint)
-                    paint.color = Color.argb(alphaV, 60, 60, 64)
-                    rect.set(o.x + 0.6f * u, groundY - (i + 1) * th + 0.3f * u, o.x + o.w * 0.5f, groundY - (i + 1) * th + 1f * u)
-                    c.drawOval(rect, paint)
+                    paint.color = if (i % 2 == 0) Color.argb(alphaV, 245, 245, 245) else Color.argb(alphaV, 230, 30, 40)
+                    rect2.set(o.x + 0.8f * u, rect.top + th * 0.3f, o.x + o.w - 0.8f * u, rect.bottom - th * 0.3f)
+                    c.drawRect(rect2, paint)
+                    line.color = Color.argb(alphaV, 0, 0, 0)
+                    line.strokeWidth = 0.35f * u
+                    c.drawOval(rect, line)
                 }
             }
             5 -> {
                 // long barbed-wire fence: use the floating platform above it
-                paint.color = Color.argb(alphaV, 70, 60, 50)
+                paint.color = Color.argb(alphaV, 230, 40, 40)
                 var px = o.x
                 while (px <= o.x + o.w) {
                     c.drawRect(px - 0.4f * u, top, px + 0.4f * u, groundY, paint)
                     px += 6f * u
                 }
-                line.color = Color.argb(alphaV, 170, 170, 175)
-                line.strokeWidth = 0.25f * u
+                line.color = Color.argb(alphaV, 240, 240, 245)
+                line.strokeWidth = 0.35f * u
                 for (row in 0 until 3) {
                     val yy = top + 0.8f * u + row * 2f * u
                     path.reset()
@@ -2330,7 +2606,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
 
     private fun drawPickup(c: Canvas, p: Pickup) {
         if (p.x > w + 25f * u) return
-        val bob = sin(time * 5f + p.x) * 1f * u
+        val bob = if (p.kind == P_VEHICLE) 0f else sin(time * 5f + p.x) * 1f * u
         if (p.kind == P_VEHICLE) {
             val t = p.vtype ?: return
             shadow(c, p.x, 9f * u, 0f)
@@ -2763,6 +3039,17 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
 
         c.restoreToCount(layer)
 
+        drawText(c, "● " + coinCount, w / 2f + 26f * u, 9f * u, 3.4f * u, Color.rgb(255, 214, 40), Paint.Align.LEFT)
+        if (combo > 1 && comboT > 0f) {
+            val pulse = 1f + 0.08f * sin(time * 12f)
+            drawText(c, tr("ترکیب ", "COMBO ") + "x" + combo, w / 2f, 20f * u, 4.4f * u * pulse, Color.rgb(255, 210, 0))
+        }
+        if (countdownT > 0f && state == State.PLAY) {
+            val n = countdownT.toInt() + 1
+            val f = countdownT - countdownT.toInt()
+            drawText(c, n.toString(), w / 2f, h * 0.55f, (14f + f * 8f) * u, Color.argb((255 * f).toInt().coerceIn(60, 255), 255, 255, 255))
+            drawText(c, tr("آماده‌ی عملیات...", "Get ready..."), w / 2f, h * 0.66f, 3.4f * u, NEON)
+        }
         if (stateT < 6f && state == State.PLAY) {
             drawText(c, tr("انگشتت رو روی صفحه نگه دار تا شلیک کنی", "Hold anywhere to fire"), w / 2f, h * 0.62f, 3f * u, Color.argb(200, 255, 255, 255))
         }
@@ -2847,8 +3134,10 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         rect.set(w / 2f + bw / 2f - half, y, w / 2f + bw / 2f, y + bh)
         button(c, 6, rect, tr("سختی: ", "Level: ") + diffName(), Color.rgb(110, 255, 140))
         y += bh + gap
-        rect.set(w / 2f - bw / 2f, y, w / 2f + bw / 2f, y + bh)
+        rect.set(w / 2f - bw / 2f, y, w / 2f - bw / 2f + half, y + bh)
         button(c, 2, rect, tr("اسلحه‌ها", "Armory"))
+        rect.set(w / 2f + bw / 2f - half, y, w / 2f + bw / 2f, y + bh)
+        button(c, 29, rect, tr("رکوردها", "Records"), Color.rgb(255, 210, 0))
         y += bh + gap
         rect.set(w / 2f - bw / 2f, y, w / 2f + bw / 2f, y + bh)
         button(c, 3, rect, tr("تنظیمات", "Settings"))
@@ -2867,20 +3156,21 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             23 to (tr("لرزش", "Vibration") + ":  " + if (vibrateOn) tr("روشن", "On") else tr("خاموش", "Off")),
             27 to (tr("صدا", "Sound") + ":  " + if (soundOn) tr("روشن", "On") else tr("خاموش", "Off")),
             28 to (tr("موسیقی", "Music") + ":  " + if (musicOn) tr("روشن", "On") else tr("خاموش", "Off")),
-            26 to tr("چیدمان و وضوح دکمه‌ها", "Button layout & opacity")
+            26 to tr("چیدمان و وضوح دکمه‌ها", "Button layout & opacity"),
+            29 to tr("جدول رکوردها", "Leaderboard")
         )
         val bw = min(60f * u, w * 0.42f)
         val gapX = 3f * u
         val y0 = h * 0.18f
         for ((n, pair) in rows.withIndex()) {
-            val col = n / 4
-            val row = n % 4
+            val col = n / 5
+            val row = n % 5
             val x = w / 2f + (if (col == 0) -bw - gapX / 2f else gapX / 2f)
-            val y = y0 + row * 10.8f * u
-            rect.set(x, y, x + bw, y + 8.6f * u)
+            val y = y0 + row * 10.2f * u
+            rect.set(x, y, x + bw, y + 8.4f * u)
             button(c, pair.first, rect, pair.second)
         }
-        val y = y0 + 4 * 10.8f * u
+        val y = y0 + 5 * 10.2f * u
         rect.set(w / 2f - 18f * u, y + 0.5f * u, w / 2f + 18f * u, y + 9.5f * u)
         button(c, 4, rect, tr("ذخیره و بازگشت", "Save & back"), NEON, true)
     }
@@ -2934,34 +3224,34 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         val s = len / 26f
         when (wp) {
             Weapon.SNIPER -> {
-                c.drawRect(l, cy - 0.6f * s * u, l + len, cy + 0.6f * s * u, paint)
-                c.drawRect(l, cy - 1.2f * s * u, l + len * 0.35f, cy + 2.5f * s * u, paint)
-                c.drawRect(l + len * 0.35f, cy - 2.6f * s * u, l + len * 0.62f, cy - 1.4f * s * u, paint)
-                c.drawRect(l + len * 0.4f, cy + 0.6f * s * u, l + len * 0.46f, cy + 3f * s * u, paint)
+                c.drawRect(l, cy - 0.6f * s, l + len, cy + 0.6f * s, paint)
+                c.drawRect(l, cy - 1.2f * s, l + len * 0.35f, cy + 2.5f * s, paint)
+                c.drawRect(l + len * 0.35f, cy - 2.6f * s, l + len * 0.62f, cy - 1.4f * s, paint)
+                c.drawRect(l + len * 0.4f, cy + 0.6f * s, l + len * 0.46f, cy + 3f * s, paint)
             }
             Weapon.ASSAULT -> {
-                c.drawRect(l, cy - 1f * s * u, l + len * 0.8f, cy + 1f * s * u, paint)
-                c.drawRect(l + len * 0.8f, cy - 0.4f * s * u, l + len, cy + 0.4f * s * u, paint)
-                c.drawRect(l, cy - 1f * s * u, l + len * 0.18f, cy + 2.4f * s * u, paint)
+                c.drawRect(l, cy - 1f * s, l + len * 0.8f, cy + 1f * s, paint)
+                c.drawRect(l + len * 0.8f, cy - 0.4f * s, l + len, cy + 0.4f * s, paint)
+                c.drawRect(l, cy - 1f * s, l + len * 0.18f, cy + 2.4f * s, paint)
                 path.reset()
-                path.moveTo(l + len * 0.45f, cy + 1f * s * u)
-                path.lineTo(l + len * 0.56f, cy + 1f * s * u)
-                path.lineTo(l + len * 0.6f, cy + 4f * s * u)
-                path.lineTo(l + len * 0.5f, cy + 4f * s * u)
+                path.moveTo(l + len * 0.45f, cy + 1f * s)
+                path.lineTo(l + len * 0.56f, cy + 1f * s)
+                path.lineTo(l + len * 0.6f, cy + 4f * s)
+                path.lineTo(l + len * 0.5f, cy + 4f * s)
                 path.close()
                 c.drawPath(path, paint)
             }
             Weapon.SHOTGUN -> {
-                c.drawRect(l, cy - 0.9f * s * u, l + len, cy + 0.3f * s * u, paint)
-                c.drawRect(l + len * 0.3f, cy + 0.3f * s * u, l + len * 0.85f, cy + 1.1f * s * u, paint)
-                c.drawRect(l, cy - 0.9f * s * u, l + len * 0.25f, cy + 2.6f * s * u, paint)
-                c.drawRect(l + len * 0.5f, cy + 1.1f * s * u, l + len * 0.65f, cy + 2f * s * u, paint)
+                c.drawRect(l, cy - 0.9f * s, l + len, cy + 0.3f * s, paint)
+                c.drawRect(l + len * 0.3f, cy + 0.3f * s, l + len * 0.85f, cy + 1.1f * s, paint)
+                c.drawRect(l, cy - 0.9f * s, l + len * 0.25f, cy + 2.6f * s, paint)
+                c.drawRect(l + len * 0.5f, cy + 1.1f * s, l + len * 0.65f, cy + 2f * s, paint)
             }
             Weapon.MACHINE -> {
-                c.drawRect(l, cy - 1.4f * s * u, l + len * 0.7f, cy + 1.2f * s * u, paint)
-                c.drawRect(l + len * 0.7f, cy - 0.5f * s * u, l + len, cy + 0.5f * s * u, paint)
-                c.drawCircle(l + len * 0.4f, cy + 2.8f * s * u, 1.8f * s * u, paint)
-                c.drawRect(l, cy - 1.4f * s * u, l + len * 0.15f, cy + 2.8f * s * u, paint)
+                c.drawRect(l, cy - 1.4f * s, l + len * 0.7f, cy + 1.2f * s, paint)
+                c.drawRect(l + len * 0.7f, cy - 0.5f * s, l + len, cy + 0.5f * s, paint)
+                c.drawCircle(l + len * 0.4f, cy + 2.8f * s, 1.8f * s, paint)
+                c.drawRect(l, cy - 1.4f * s, l + len * 0.15f, cy + 2.8f * s, paint)
             }
         }
     }
@@ -2998,6 +3288,8 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             button(c, 40, rect, tr("دوباره", "Retry"), NEON, true)
             rect.set(w / 2f + 2f * u, h * 0.62f, w / 2f + bw + 2f * u, h * 0.62f + bh)
             button(c, 41, rect, tr("منو", "Menu"))
+            rect.set(w / 2f - 20f * u, h * 0.62f + bh + 3f * u, w / 2f + 20f * u, h * 0.62f + 2f * bh + 3f * u)
+            button(c, 29, rect, tr("جدول رکوردها", "Leaderboard"), Color.rgb(255, 210, 0))
         }
     }
 }
