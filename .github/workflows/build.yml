@@ -1,4 +1,4 @@
-name: Build APK
+name: Build Street Commando
 
 on:
   push:
@@ -20,17 +20,17 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
-      - name: Build debug APK
-        run: gradle assembleDebug --no-daemon
-      - name: Rename APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk gamerun.apk
-      - uses: actions/upload-artifact@v4
-        with:
-          name: gamerun-apk
-          path: gamerun.apk
+      - name: Build test and release APKs
+        run: gradle assembleDebug assembleRelease --no-daemon
+      - name: Collect APKs
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk street-commando-test.apk
+          cp app/build/outputs/apk/release/app-release-unsigned.apk street-commando-release-unsigned.apk
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
-          name: GameRun build ${{ github.run_number }}
-          files: gamerun.apk
+          name: Street Commando build ${{ github.run_number }}
+          files: |
+            street-commando-test.apk
+            street-commando-release-unsigned.apk

@@ -4,20 +4,22 @@ plugins {
 }
 
 android {
-    namespace = "com.gamerun.sniper"
+    namespace = "com.streetcommando.game"
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.gamerun.sniper"
+        applicationId = "com.streetcommando.game"
         minSdk = 24
         targetSdk = 34
-        versionCode = 5
-        versionName = "5.0"
+        versionCode = 6
+        versionName = "1.0.0"
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
     compileOptions {

@@ -1,4 +1,4 @@
-package com.gamerun.sniper
+package com.streetcommando.game
 
 import android.app.Activity
 import android.os.Bundle
