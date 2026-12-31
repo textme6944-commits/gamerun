@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
@@ -26,7 +27,7 @@ import kotlin.math.sqrt
 import kotlin.random.Random
 
 /**
- * تک‌تیرانداز دونده - عملیات ویژه
+ * تک‌تیرانداز دونده - عملیات ویژه (نسخه ۳)
  */
 class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback, Runnable {
 
@@ -36,10 +37,10 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         val fa: String, val en: String, val skyTop: Int, val skyBottom: Int,
         val ground: Int, val groundDark: Int, val far: Int, val mid: Int
     ) {
-        CITY("شهر", "City", Color.rgb(22, 34, 58), Color.rgb(112, 146, 190), Color.rgb(58, 60, 66), Color.rgb(30, 32, 36), Color.rgb(40, 52, 74), Color.rgb(62, 72, 90)),
-        VILLAGE("روستا", "Village", Color.rgb(60, 132, 206), Color.rgb(190, 226, 246), Color.rgb(96, 140, 62), Color.rgb(62, 96, 40), Color.rgb(110, 150, 140), Color.rgb(160, 125, 90)),
-        DESERT("بیابان", "Desert", Color.rgb(226, 132, 74), Color.rgb(250, 214, 150), Color.rgb(214, 172, 108), Color.rgb(170, 130, 78), Color.rgb(214, 150, 104), Color.rgb(198, 148, 92)),
-        ROAD("جاده", "Highway", Color.rgb(48, 66, 110), Color.rgb(214, 172, 150), Color.rgb(54, 54, 58), Color.rgb(28, 28, 32), Color.rgb(86, 94, 120), Color.rgb(108, 118, 108))
+        CITY("شهر", "City", Color.rgb(28, 58, 104), Color.rgb(150, 186, 220), Color.rgb(64, 66, 72), Color.rgb(26, 28, 32), Color.rgb(96, 120, 150), Color.rgb(62, 72, 90)),
+        VILLAGE("روستا", "Village", Color.rgb(58, 128, 204), Color.rgb(200, 230, 248), Color.rgb(98, 146, 64), Color.rgb(54, 88, 36), Color.rgb(130, 160, 170), Color.rgb(160, 125, 90)),
+        DESERT("بیابان", "Desert", Color.rgb(214, 120, 70), Color.rgb(252, 216, 152), Color.rgb(218, 176, 112), Color.rgb(166, 124, 72), Color.rgb(222, 164, 120), Color.rgb(204, 154, 96)),
+        ROAD("جاده", "Highway", Color.rgb(44, 62, 108), Color.rgb(228, 176, 150), Color.rgb(58, 58, 62), Color.rgb(22, 22, 26), Color.rgb(110, 116, 140), Color.rgb(108, 118, 108))
     }
 
     private enum class VType(val fa: String, val en: String, val speedMul: Float, val duration: Float, val color: Int, val seat: Float) {
@@ -50,28 +51,34 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
 
     private enum class Weapon(
         val fa: String, val en: String, val mag: Int, val reload: Float, val cooldown: Float,
-        val pad: Float, val auto: Boolean, val unlock: Int, val startReserve: Int, val color: Int, val length: Float
+        val damage: Int, val pellets: Int, val unlock: Int, val startReserve: Int, val color: Int, val length: Float
     ) {
-        SNIPER("تک‌تیرانداز", "Sniper", 5, 1.2f, 0.35f, 2f, false, 0, -1, Color.rgb(0, 220, 255), 10.5f),
-        ASSAULT("تفنگ تهاجمی", "Assault rifle", 30, 1.4f, 0.09f, 3f, true, 1500, 90, Color.rgb(110, 255, 140), 8.5f),
-        SHOTGUN("شاتگان", "Shotgun", 6, 1.3f, 0.55f, 9f, false, 3000, 24, Color.rgb(255, 170, 40), 7.5f),
-        MACHINE("مسلسل", "Machine gun", 80, 2.2f, 0.05f, 3f, true, 6000, 160, Color.rgb(255, 80, 130), 9.5f)
+        SNIPER("تک‌تیرانداز", "Sniper", 5, 1.2f, 0.38f, 4, 1, 0, -1, Color.rgb(0, 220, 255), 10.5f),
+        ASSAULT("تفنگ تهاجمی", "Assault rifle", 30, 1.4f, 0.11f, 1, 1, 1500, 120, Color.rgb(110, 255, 140), 8.5f),
+        SHOTGUN("شاتگان", "Shotgun", 6, 1.3f, 0.55f, 3, 3, 3000, 30, Color.rgb(255, 170, 40), 7.5f),
+        MACHINE("مسلسل", "Machine gun", 80, 2.2f, 0.06f, 2, 1, 6000, 200, Color.rgb(255, 80, 130), 9.5f)
     }
 
     private class Obstacle(var x: Float, val w: Float, val h: Float, val kind: Int) {
         var hit = false
     }
 
-    private class Enemy(var x: Float, val boss: Boolean, var fireT: Float, val bermGuard: Boolean) {
+    private class Enemy(var x: Float, val boss: Boolean, var fireT: Float, val bermGuard: Boolean, var hp: Int) {
+        val maxHp = hp
         var dead = false
         var deadT = 0f
         var flash = 0f
         var cycleT = 0f
         var hidden = false
         var nextLow = false
+        var lowPose = 0f
+        var captor = false
     }
 
-    private class Bullet(var x: Float, var y: Float, val vx: Float, val vy: Float, val low: Boolean)
+    private class Shot(var x: Float, var y: Float, val vx: Float, val vy: Float, val enemy: Boolean, val low: Boolean, val damage: Int) {
+        var alive = true
+    }
+
     private class Pickup(var x: Float, val kind: Int, val vtype: VType?) {
         var taken = false
     }
@@ -88,10 +95,6 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         var t = 0f
     }
 
-    private class Tracer(val x1: Float, val y1: Float, val x2: Float, val y2: Float, val color: Int) {
-        var t = 0.15f
-    }
-
     private class Berm(var x: Float) {
         var cleared = false
     }
@@ -104,8 +107,10 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         private const val P_GRENADE = 2
         private const val P_HEALTH = 3
         private const val STAGE_LEN = 450f
+        private const val NO_GIRL = Int.MIN_VALUE
         private val NEON = Color.rgb(0, 229, 255)
-        private val PANEL = Color.argb(170, 12, 18, 28)
+        private val PANEL = Color.argb(175, 10, 16, 26)
+        private val SPEEDS = floatArrayOf(0.6f, 0.85f, 1.05f, 1.3f)
     }
 
     private var thread: Thread? = null
@@ -128,9 +133,13 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
     }
     private val skyPaint = Paint()
     private val groundPaint = Paint()
+    private val shadePaint = Paint()
+    private val vignettePaint = Paint()
+    private val hazePaint = Paint()
     private var shaderBiome: Biome? = null
     private var shaderH = 0f
     private val rect = RectF()
+    private val rect2 = RectF()
     private val path = Path()
     private val buttons = ArrayList<UiBtn>()
 
@@ -142,10 +151,10 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
 
     // settings
     private var difficulty = 1
+    private var speedLevel = 1
     private var startStage = 0
     private var lang = 0
     private var vibrateOn = true
-    private var aimAssist = true
     private var settingsReturn = State.MENU
 
     private var state = State.MENU
@@ -173,6 +182,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
     private val reserve = IntArray(4)
     private var reloadT = 0f
     private var cooldownT = 0f
+    private var muzzleFlashT = 0f
     private var grenades = 2
     private var berm: Berm? = null
     private var inCover = false
@@ -182,38 +192,40 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
     private var nextPickup = 0f
     private var nextSupply = 0f
     private var nextBerm = 0f
-    private var aimX = 0f
-    private var aimY = 0f
-    private var aimT = 0f
     private var shake = 0f
     private var message = ""
     private var messageT = 0f
     private var kills = 0
     private var firePointer = -1
-    private var fireX = 0f
-    private var fireY = 0f
     private var crouchPointer = -1
     private var muzzleX = 0f
     private var muzzleY = 0f
+    private var pickerOpen = false
+
+    // girl in window
+    private var girlIdx = NO_GIRL
+    private var girlBiome: Biome? = null
+    private var girlHelp = false
+    private var girlNextT = 6f
+    private var girlSaved = false
 
     private val obstacles = ArrayList<Obstacle>()
     private val enemies = ArrayList<Enemy>()
-    private val bullets = ArrayList<Bullet>()
+    private val shots = ArrayList<Shot>()
     private val pickups = ArrayList<Pickup>()
     private val stars = ArrayList<Star>()
     private val grenadesInAir = ArrayList<Grenade>()
     private val blasts = ArrayList<Blast>()
-    private val tracers = ArrayList<Tracer>()
 
     init {
         holder.addCallback(this)
         isFocusable = true
         best = prefs.getInt("best", 0)
-        difficulty = prefs.getInt("difficulty", 1)
-        startStage = prefs.getInt("startStage", 0)
-        lang = prefs.getInt("lang", 0)
+        difficulty = prefs.getInt("difficulty", 1).coerceIn(0, 2)
+        speedLevel = prefs.getInt("speed", 1).coerceIn(0, 3)
+        startStage = prefs.getInt("startStage", 0).coerceIn(0, 3)
+        lang = prefs.getInt("lang", 0).coerceIn(0, 1)
         vibrateOn = prefs.getBoolean("vibrate", true)
-        aimAssist = prefs.getBoolean("aimAssist", true)
         unlockedMask = prefs.getInt("unlocked", 1) or 1
         selectedWeapon = Weapon.values()[prefs.getInt("weapon", 0).coerceIn(0, 3)]
         if (!isUnlocked(selectedWeapon)) selectedWeapon = Weapon.SNIPER
@@ -225,13 +237,26 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
     private fun Weapon.title() = tr(fa, en)
     private fun isUnlocked(wp: Weapon) = (unlockedMask and (1 shl wp.ordinal)) != 0
 
+    private fun diffName() = when (difficulty) {
+        0 -> tr("آسان", "Easy")
+        1 -> tr("معمولی", "Normal")
+        else -> tr("سخت", "Hard")
+    }
+
+    private fun speedName() = when (speedLevel) {
+        0 -> tr("آهسته", "Slow")
+        1 -> tr("معمولی", "Normal")
+        2 -> tr("سریع", "Fast")
+        else -> tr("خیلی سریع", "Very fast")
+    }
+
     private fun saveSettings() {
         prefs.edit()
             .putInt("difficulty", difficulty)
+            .putInt("speed", speedLevel)
             .putInt("startStage", startStage)
             .putInt("lang", lang)
             .putBoolean("vibrate", vibrateOn)
-            .putBoolean("aimAssist", aimAssist)
             .putInt("unlocked", unlockedMask)
             .putInt("weapon", selectedWeapon.ordinal)
             .apply()
@@ -251,6 +276,14 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         }
     }
 
+    private fun shade(c: Int, f: Float): Int = Color.rgb(
+        (Color.red(c) * f).toInt().coerceIn(0, 255),
+        (Color.green(c) * f).toInt().coerceIn(0, 255),
+        (Color.blue(c) * f).toInt().coerceIn(0, 255)
+    )
+
+    private fun alpha(c: Int, a: Int): Int = Color.argb(a.coerceIn(0, 255), Color.red(c), Color.green(c), Color.blue(c))
+
     // ---------------------------------------------------------------- lifecycle
 
     fun pauseGame() {
@@ -259,15 +292,18 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                 state = State.PAUSE
                 firePointer = -1
                 crouchPointer = -1
+                pickerOpen = false
             }
         }
     }
 
-    /** returns true if handled */
     fun onBack(): Boolean {
         synchronized(lock) {
             return when (state) {
-                State.PLAY -> { pauseGame(); true }
+                State.PLAY -> {
+                    if (pickerOpen) pickerOpen = false else pauseGame()
+                    true
+                }
                 State.PAUSE -> { state = State.PLAY; true }
                 State.SETTINGS -> { saveSettings(); state = settingsReturn; true }
                 State.ARMORY, State.OVER -> { state = State.MENU; true }
@@ -286,9 +322,15 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             w = width.toFloat()
             h = height.toFloat()
             u = h / 100f
-            groundY = h * 0.82f
-            playerX = w * 0.2f
+            groundY = h * 0.8f
+            playerX = w * 0.22f
             shaderBiome = null
+            shadePaint.shader = LinearGradient(0f, 0f, 0f, groundY, Color.argb(0, 0, 0, 0), Color.argb(95, 0, 0, 0), Shader.TileMode.CLAMP)
+            vignettePaint.shader = RadialGradient(
+                w / 2f, h / 2f, max(w, h) * 0.72f,
+                intArrayOf(Color.argb(0, 0, 0, 0), Color.argb(0, 0, 0, 0), Color.argb(120, 0, 0, 0)),
+                floatArrayOf(0f, 0.62f, 1f), Shader.TileMode.CLAMP
+            )
             if (state != State.PLAY && state != State.PAUSE || py > groundY || py <= 0f) py = groundY
         }
     }
@@ -329,16 +371,18 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
 
     // ---------------------------------------------------------------- HUD geometry
 
-    private fun jumpCx() = 10f * u
-    private fun jumpCy() = h - 25f * u
+    private fun btnR() = 7f * u
     private fun crouchCx() = 25f * u
     private fun crouchCy() = h - 10f * u
-    private fun grenadeCx() = w - 10f * u
-    private fun grenadeCy() = h - 27f * u
+    private fun jumpCx() = 10f * u
+    private fun jumpCy() = h - 24f * u
+    private fun grenadeCx() = 10f * u
+    private fun grenadeCy() = h - 42f * u
+    private fun pickCx() = w - 10f * u
+    private fun pickCy() = h - 28f * u
     private fun pauseCx() = w - 7f * u
     private fun pauseCy() = 7f * u
-    private fun btnR() = 7f * u
-    private fun weaponPanel(r: RectF) = r.set(w - 44f * u, h - 15f * u, w - 3f * u, h - 3f * u)
+    private fun weaponPanel(r: RectF) = r.set(w - 46f * u, h - 15f * u, w - 3f * u, h - 3f * u)
 
     private fun inCircle(x: Float, y: Float, cx: Float, cy: Float, r: Float): Boolean {
         val dx = x - cx
@@ -354,14 +398,6 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                 MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                     val i = ev.actionIndex
                     pointerDown(ev.getPointerId(i), ev.getX(i), ev.getY(i))
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    for (i in 0 until ev.pointerCount) {
-                        if (ev.getPointerId(i) == firePointer) {
-                            fireX = ev.getX(i)
-                            fireY = ev.getY(i)
-                        }
-                    }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> pointerUp(ev.getPointerId(ev.actionIndex))
                 MotionEvent.ACTION_CANCEL -> {
@@ -379,26 +415,33 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
     }
 
     private fun pointerDown(id: Int, x: Float, y: Float) {
-        if (state != State.PLAY) {
+        if (state != State.PLAY || pickerOpen) {
             for (b in buttons) {
                 if (b.r.contains(x, y)) {
                     onButton(b.id)
                     return
                 }
             }
-            if (state == State.OVER && stateT > 1f && buttons.isEmpty()) reset()
+            if (pickerOpen) pickerOpen = false
             return
         }
-        // play
         if (inCircle(x, y, pauseCx(), pauseCy(), 6f * u)) {
             pauseGame(); return
         }
-        if (inCircle(x, y, grenadeCx(), grenadeCy(), btnR())) {
+        if (inCircle(x, y, grenadeCx(), grenadeCy(), btnR() * 1.1f)) {
             throwGrenade(); return
+        }
+        if (inCircle(x, y, pickCx(), pickCy(), btnR() * 1.1f)) {
+            pickerOpen = true
+            firePointer = -1
+            buzz(8)
+            return
         }
         weaponPanel(rect)
         if (rect.contains(x, y)) {
-            switchWeapon(); return
+            pickerOpen = true
+            firePointer = -1
+            return
         }
         if (!inCover && inCircle(x, y, jumpCx(), jumpCy(), btnR() * 1.15f)) {
             jump(); return
@@ -407,9 +450,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             crouchPointer = id; return
         }
         firePointer = id
-        fireX = x
-        fireY = y
-        tryShoot(x, y)
+        tryShoot()
     }
 
     private fun onButton(id: Int) {
@@ -419,6 +460,8 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             2 -> state = State.ARMORY
             3 -> { settingsReturn = State.MENU; state = State.SETTINGS }
             4 -> { saveSettings(); state = if (state == State.SETTINGS) settingsReturn else State.MENU }
+            5 -> { speedLevel = (speedLevel + 1) % 4; saveSettings() }
+            6 -> { difficulty = (difficulty + 1) % 3; saveSettings() }
             in 10..13 -> {
                 val wp = Weapon.values()[id - 10]
                 if (isUnlocked(wp)) {
@@ -426,11 +469,26 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                     saveSettings()
                 }
             }
+            in 50..53 -> {
+                val wp = Weapon.values()[id - 50]
+                if (isUnlocked(wp)) {
+                    if (wp != weapon) {
+                        weapon = wp
+                        reloadT = 0f
+                        cooldownT = 0.2f
+                        if (mags[wp.ordinal] <= 0) startReload()
+                    }
+                    pickerOpen = false
+                } else {
+                    showMessage(tr("قفل • امتیاز ", "Locked • score ") + wp.unlock)
+                }
+                return
+            }
             20 -> difficulty = (difficulty + 1) % 3
             21 -> startStage = (startStage + 1) % 4
             22 -> lang = (lang + 1) % 2
             23 -> vibrateOn = !vibrateOn
-            24 -> aimAssist = !aimAssist
+            25 -> speedLevel = (speedLevel + 1) % 4
             30 -> state = State.PLAY
             31 -> { settingsReturn = State.PAUSE; state = State.SETTINGS }
             32 -> state = State.MENU
@@ -444,21 +502,6 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         if (onGround) {
             vy = -107f * u
             onGround = false
-        }
-    }
-
-    private fun switchWeapon() {
-        val all = Weapon.values()
-        var i = weapon.ordinal
-        for (n in 0 until 4) {
-            i = (i + 1) % 4
-            if (isUnlocked(all[i])) break
-        }
-        if (all[i] != weapon) {
-            weapon = all[i]
-            reloadT = 0f
-            cooldownT = 0.2f
-            showMessage(weapon.title())
         }
     }
 
@@ -485,15 +528,8 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         }
     }
 
-    private fun enemyHit(e: Enemy, x: Float, y: Float, pad: Float): Boolean {
-        if (e.dead || e.hidden) return false
-        val s = if (e.boss) 1.25f else 1f
-        val half = 3.5f * u * s
-        val top = groundY - 17.5f * u * s
-        return x > e.x - half - pad && x < e.x + half + pad && y > top - pad && y < groundY + pad
-    }
-
-    private fun tryShoot(x: Float, y: Float) {
+    /** fire straight ahead from the muzzle */
+    private fun tryShoot() {
         if (cooldownT > 0f || reloadT > 0f) return
         val i = weapon.ordinal
         if (mags[i] <= 0) {
@@ -502,36 +538,34 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         mags[i]--
         cooldownT = weapon.cooldown
         if (inCover) exposedT = 0.8f
-        aimX = x
-        aimY = y
-        aimT = 0.4f
-        tracers.add(Tracer(muzzleX, muzzleY, x, y, weapon.color))
-        buzz(if (weapon == Weapon.SNIPER || weapon == Weapon.SHOTGUN) 18L else 6L)
-
-        val pad = weapon.pad * u + if (aimAssist) 3f * u else 0.8f * u
-        if (weapon == Weapon.SHOTGUN) {
-            for (e in enemies) if (enemyHit(e, x, y, pad)) kill(e)
+        muzzleFlashT = 0.06f
+        val sy = if (inCover) groundY - 10.4f * u else muzzleY
+        val sx = playerX + weapon.length * u
+        val sp = 260f * u
+        if (weapon.pellets > 1) {
+            for (p in 0 until weapon.pellets) {
+                val vyp = (p - (weapon.pellets - 1) / 2f) * 9f * u
+                shots.add(Shot(sx, sy, sp, vyp, false, false, weapon.damage))
+            }
         } else {
-            var target: Enemy? = null
-            var bestD = Float.MAX_VALUE
-            for (e in enemies) {
-                if (enemyHit(e, x, y, pad)) {
-                    val d = abs(e.x - x)
-                    if (d < bestD) {
-                        bestD = d; target = e
-                    }
-                }
-            }
-            if (target != null) kill(target)
+            shots.add(Shot(sx, sy, sp, 0f, false, false, weapon.damage))
         }
-        // red barrels explode
-        for (o in obstacles) {
-            if (o.kind == 0 && !o.hit && x > o.x - pad && x < o.x + o.w + pad && y > groundY - o.h - pad && y < groundY + pad) {
-                explode(o.x + o.w / 2f, groundY - o.h / 2f)
-                break
-            }
-        }
+        buzz(if (weapon == Weapon.SNIPER || weapon == Weapon.SHOTGUN) 18L else 5L)
         if (mags[i] <= 0) startReload()
+    }
+
+    private fun enemyBox(e: Enemy, r: RectF) {
+        val s = if (e.boss) 1.25f else 1f
+        val half = 3.3f * u * s
+        val top = if (e.hidden || e.lowPose > 0f) groundY - 11f * u * s else groundY - 17.5f * u * s
+        r.set(e.x - half, top, e.x + half, groundY)
+    }
+
+    private fun damage(e: Enemy, dmg: Int) {
+        if (e.dead) return
+        e.hp -= dmg
+        e.flash = 0.12f
+        if (e.hp <= 0) kill(e)
     }
 
     private fun kill(e: Enemy) {
@@ -541,7 +575,16 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         kills++
         points += if (e.boss) 300 else 100
         if (e.boss) showMessage(tr("فرمانده نابود شد! +300", "Commander down! +300"))
-        val chance = min(0.4f, 0.12f + score() / 25000f)
+        if (e.captor) {
+            if (girlIdx != NO_GIRL && girlHelp) {
+                girlHelp = false
+                girlSaved = true
+                points += 150
+                showMessage(tr("دختر نجات پیدا کرد! +150", "Girl rescued! +150"))
+            }
+        }
+        val base = when (difficulty) { 0 -> 0.3f; 1 -> 0.14f; else -> 0.08f }
+        val chance = min(0.5f, base + score() / 25000f)
         if (!e.bermGuard && rnd.nextFloat() < chance) spawnSupply(e.x)
     }
 
@@ -551,6 +594,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             return
         }
         grenades--
+        buzz(15)
         if (inCover) exposedT = 0.8f
         var target = playerX + w * 0.45f
         var bestD = Float.MAX_VALUE
@@ -575,7 +619,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         val r = 18f * u
         for (e in enemies) if (!e.dead && abs(e.x - x) < r) kill(e)
         for (o in obstacles) {
-            if (!o.hit && abs(o.x + o.w / 2f - x) < r) {
+            if (!o.hit && o.kind != 4 && abs(o.x + o.w / 2f - x) < r) {
                 o.hit = true
                 o.x = -10000f
                 points += 30
@@ -586,26 +630,27 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
     // ---------------------------------------------------------------- game logic
 
     private fun reset() {
-        obstacles.clear(); enemies.clear(); bullets.clear(); pickups.clear(); tracers.clear()
+        obstacles.clear(); enemies.clear(); shots.clear(); pickups.clear()
         stars.clear(); grenadesInAir.clear(); blasts.clear()
         time = 0f; py = groundY; vy = 0f; onGround = true
-        maxHearts = when (difficulty) { 0 -> 5; 1 -> 3; else -> 2 }
+        maxHearts = when (difficulty) { 0 -> 6; 1 -> 3; else -> 2 }
         hearts = maxHearts
-        invuln = 1.5f; points = 0; kills = 0
+        invuln = 2f; points = 0; kills = 0
         distStart = startStage * STAGE_LEN
         dist = distStart
         vehicle = null; vehicleT = 0f
         for (wp in Weapon.values()) {
             mags[wp.ordinal] = wp.mag
-            reserve[wp.ordinal] = wp.startReserve
+            reserve[wp.ordinal] = wp.startReserve * (if (difficulty == 0) 2 else 1)
         }
         weapon = if (isUnlocked(selectedWeapon)) selectedWeapon else Weapon.SNIPER
         reloadT = 0f; cooldownT = 0f
-        grenades = when (difficulty) { 0 -> 4; 1 -> 2; else -> 1 }
+        grenades = when (difficulty) { 0 -> 5; 1 -> 2; else -> 1 }
         berm = null; inCover = false; exposedT = 0f
         nextObstacle = dist + 40f; nextEnemy = dist + 60f; nextPickup = dist + 140f
         nextSupply = dist + 110f; nextBerm = dist + 330f
-        firePointer = -1; crouchPointer = -1
+        firePointer = -1; crouchPointer = -1; pickerOpen = false
+        girlIdx = NO_GIRL; girlNextT = 5f
         state = State.PLAY
         stateT = 0f
         showMessage(tr("مرحله ", "Stage ") + stage() + " • " + biome().title())
@@ -616,9 +661,18 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
     private fun biome(): Biome = Biome.values()[(dist / STAGE_LEN).toInt() % 4]
 
     private fun speed(): Float {
-        val dm = when (difficulty) { 0 -> 0.9f; 1 -> 1f; else -> 1.15f }
-        val base = u * (55f + min((dist - distStart) / 25f, 45f)) * dm
+        val ramp = when (difficulty) { 0 -> 15f; 1 -> 35f; else -> 50f }
+        val base = u * (55f + min((dist - distStart) / 25f, ramp)) * SPEEDS[speedLevel]
         return base * (vehicle?.speedMul ?: 1f)
+    }
+
+    private fun enemyHp(): Int {
+        val s = stage()
+        return when (difficulty) {
+            0 -> if (s <= 4) 1 else 2
+            1 -> if (s <= 2) 1 else if (s <= 4) 2 else 3
+            else -> if (s <= 1) 1 else if (s <= 3) 2 else 3
+        }
     }
 
     private fun riderFeet(): Float = py - (vehicle?.seat ?: 0f) * u
@@ -638,16 +692,21 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         messageT = 2f
     }
 
+    private fun midSpacing(bio: Biome): Float = when (bio) {
+        Biome.CITY -> 24f * u
+        Biome.VILLAGE -> 30f * u
+        Biome.DESERT -> 40f * u
+        Biome.ROAD -> 34f * u
+    }
+
     private fun update(dt: Float) {
         time += dt
         stateT += dt
-        if (aimT > 0f) aimT -= dt
         if (messageT > 0f) messageT -= dt
         if (shake > 0f) shake = max(0f, shake - dt * 30f)
-        for (t in tracers) t.t -= dt
-        tracers.removeAll { it.t <= 0f }
+        if (muzzleFlashT > 0f) muzzleFlashT -= dt
 
-        if (state != State.PLAY) {
+        if (state != State.PLAY || pickerOpen) {
             if (state == State.MENU || state == State.SETTINGS || state == State.ARMORY) {
                 farOff += 10f * u * dt
                 midOff += 20f * u * dt
@@ -665,7 +724,10 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         farOff += dx * 0.15f
         midOff += dx * 0.45f
         nearOff += dx
-        if (stage() != prevStage) showMessage(tr("مرحله ", "Stage ") + stage() + " • " + biome().title())
+        if (stage() != prevStage) {
+            showMessage(tr("مرحله ", "Stage ") + stage() + " • " + biome().title())
+            girlIdx = NO_GIRL
+        }
 
         // player physics
         vy += 260f * u * dt
@@ -693,7 +755,8 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                 showMessage(tr("پیاده شدی", "Dismounted"))
             }
         }
-        if (firePointer != -1 && weapon.auto) tryShoot(fireX, fireY)
+        // hold to keep firing, release to stop
+        if (firePointer != -1) tryShoot()
 
         // unlocks
         for (wp in Weapon.values()) {
@@ -706,25 +769,27 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             }
         }
 
+        // girl at the window
+        updateGirl(dt)
+
         // world movement
         for (o in obstacles) o.x -= dx
         for (e in enemies) {
             e.x -= dx
             if (e.dead) e.deadT += dt
             if (e.flash > 0f) e.flash -= dt
+            if (e.lowPose > 0f) e.lowPose -= dt
             if (e.boss && !e.dead) {
                 e.cycleT += dt
-                e.hidden = (e.cycleT % 2.8f) > 1.8f
+                val cycle = if (difficulty == 0) 3.4f else 2.8f
+                val up = if (difficulty == 0) 2.4f else 1.8f
+                e.hidden = (e.cycleT % cycle) > up
             }
         }
         for (p in pickups) p.x -= dx
         for (s in stars) s.x -= dx
         for (b in blasts) b.x -= dx
         berm?.let { it.x -= dx }
-        for (b in bullets) {
-            b.x += b.vx * dt
-            b.y += b.vy * dt
-        }
         val git = grenadesInAir.iterator()
         while (git.hasNext()) {
             val g = git.next()
@@ -748,8 +813,8 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                     nextObstacle = dist + (if (vehicle != null) 18f else 25f) + rnd.nextFloat() * 30f
                 }
                 if (dist >= nextEnemy) {
-                    spawnEnemy()
-                    val dm = when (difficulty) { 0 -> 1.3f; 1 -> 1f; else -> 0.75f }
+                    spawnEnemy(false)
+                    val dm = when (difficulty) { 0 -> 1.7f; 1 -> 1f; else -> 0.7f }
                     nextEnemy = dist + (26f + rnd.nextFloat() * 38f) * dm
                 }
                 if (dist >= nextPickup) {
@@ -758,7 +823,8 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                 }
                 if (dist >= nextSupply) {
                     spawnSupply(w + 8f * u)
-                    nextSupply = dist + max(60f, 220f - score() / 40f) + rnd.nextFloat() * 40f
+                    val sm = when (difficulty) { 0 -> 0.6f; 1 -> 1f; else -> 1.3f }
+                    nextSupply = dist + (max(60f, 220f - score() / 40f) + rnd.nextFloat() * 40f) * sm
                 }
             }
         }
@@ -769,7 +835,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             bm.x = playerX + 5f * u
             inCover = true
             vehicle = null
-            showMessage(tr("پشت خاکریز! لمس کن، بلند شو و بزن", "Take cover! Tap to pop up and shoot"))
+            showMessage(tr("پشت خاکریز! نگه دار و شلیک کن", "Take cover! Hold to pop up and fire"))
         }
         if (inCover && bm != null && enemies.none { it.bermGuard && !it.dead }) {
             inCover = false
@@ -787,57 +853,86 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         if (bm != null && bm.x + 20f * u < 0f) berm = null
 
         // enemy fire
-        val fireMul = when (difficulty) { 0 -> 1.5f; 1 -> 1f; else -> 0.7f }
-        val bulletSpeed = 115f * u * when (difficulty) { 0 -> 0.8f; 1 -> 1f; else -> 1.2f }
+        val fireMul = when (difficulty) { 0 -> 2.4f; 1 -> 1f; else -> 0.65f }
+        val bulletSpeed = 115f * u * when (difficulty) { 0 -> 0.55f; 1 -> 1f; else -> 1.3f }
         for (e in enemies) {
             if (e.dead || e.hidden) continue
-            if (e.x > w - 2f * u || e.x < playerX + 10f * u) continue
+            if (e.x > w - 2f * u || e.x < playerX + 12f * u) continue
             e.fireT -= dt
             if (e.fireT <= 0f) {
                 e.fireT = (if (e.boss) 1.3f + rnd.nextFloat() * 0.5f else 2.2f + rnd.nextFloat() * 1.4f) * fireMul
                 val s = if (e.boss) 1.25f else 1f
-                val sx = e.x - 9f * u * s
-                val sy = groundY - 11.5f * u * s
                 val low = e.nextLow
-                val ty = if (low) groundY - 3f * u else groundY - 12f * u
-                val t = max(0.2f, (sx - playerX) / bulletSpeed)
-                bullets.add(Bullet(sx, sy, -bulletSpeed, (ty - sy) / t, low))
-                e.flash = 0.1f
-                e.nextLow = stage() >= 2 && rnd.nextFloat() < (if (e.boss) 0.45f else 0.25f)
+                val sx = e.x - 9f * u * s
+                val sy = if (low) groundY - 3.5f * u else groundY - 11.5f * u
+                if (low) e.lowPose = 0.5f
+                shots.add(Shot(sx, sy, -bulletSpeed, 0f, true, low, 1))
+                e.flash = 0.08f
+                val lowChance = when (difficulty) {
+                    0 -> if (stage() >= 4) 0.1f else 0f
+                    1 -> if (stage() >= 2) 0.25f else 0f
+                    else -> 0.35f
+                }
+                e.nextLow = rnd.nextFloat() < (if (e.boss) lowChance * 1.6f else lowChance)
             }
         }
 
         // enemy contact
         for (e in enemies) {
             if (!e.dead && !e.bermGuard && e.x < playerX + 3f * u) {
-                e.dead = true
                 if (vehicle == VType.CAR) {
-                    kills++
-                    points += 100
+                    kill(e)
                 } else {
+                    e.dead = true
                     hitPlayer()
                 }
             }
         }
 
-        // bullets
+        // shots
         val hidden = inCover && exposedT <= 0f
         val top = playerTop()
-        val bit = bullets.iterator()
-        while (bit.hasNext()) {
-            val b = bit.next()
-            if (b.x < -10f * u || b.y > h || b.y < -h) {
-                bit.remove(); continue
+        for (s in shots) {
+            if (!s.alive) continue
+            val x0 = s.x
+            s.x += s.vx * dt
+            s.y += s.vy * dt
+            if (s.x < -10f * u || s.x > w + 10f * u || s.y > h || s.y < 0f) {
+                s.alive = false; continue
             }
-            val bb = berm
-            if (bb != null && inCover && b.x <= bb.x + 16f * u && b.y > groundY - 9f * u) {
-                bit.remove(); continue
-            }
-            if (abs(b.x - playerX) < 3f * u && b.y > top && b.y < py) {
-                bit.remove()
-                if (!hidden) hitPlayer()
+            val lo = min(x0, s.x)
+            val hi = max(x0, s.x)
+            if (s.enemy) {
+                val bb = berm
+                if (bb != null && inCover && lo <= bb.x + 16f * u && s.y > groundY - 9f * u) {
+                    s.alive = false; continue
+                }
+                if (hi > playerX - 3f * u && lo < playerX + 3f * u && s.y > top && s.y < py) {
+                    s.alive = false
+                    if (!hidden) hitPlayer()
+                }
+            } else {
+                val pad = if (difficulty == 0) 2.5f * u else 0.8f * u
+                for (e in enemies) {
+                    if (e.dead || e.hidden) continue
+                    enemyBox(e, rect2)
+                    if (hi > rect2.left - pad && lo < rect2.right + pad && s.y > rect2.top - pad && s.y < rect2.bottom + pad) {
+                        damage(e, s.damage)
+                        s.alive = false
+                        break
+                    }
+                }
+                if (!s.alive) continue
+                for (o in obstacles) {
+                    if (o.kind == 0 && !o.hit && hi > o.x && lo < o.x + o.w && s.y > groundY - o.h) {
+                        explode(o.x + o.w / 2f, groundY - o.h / 2f)
+                        s.alive = false
+                        break
+                    }
+                }
             }
         }
+        shots.removeAll { !it.alive }
 
         // obstacles & ramps
         for (o in obstacles) {
@@ -909,6 +1004,38 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         stars.removeAll { it.taken || it.x < off }
     }
 
+    private fun updateGirl(dt: Float) {
+        val bio = biome()
+        val sp = midSpacing(bio)
+        if (girlIdx != NO_GIRL) {
+            val gx = girlIdx * sp - midOff
+            if (girlBiome != bio || gx < -sp * 1.2f) girlIdx = NO_GIRL
+            return
+        }
+        if (bio != Biome.CITY && bio != Biome.VILLAGE) return
+        if (inCover) return
+        girlNextT -= dt
+        if (girlNextT > 0f) return
+        girlNextT = 10f + rnd.nextFloat() * 10f
+        val start = floor(midOff / sp).toInt()
+        var idx = start + (w / sp).toInt() + 2
+        if (bio == Biome.VILLAGE) {
+            var n = 0
+            while (hash(idx) <= 0.35f && n < 6) {
+                idx++; n++
+            }
+            if (hash(idx) <= 0.35f) return
+        }
+        girlIdx = idx
+        girlBiome = bio
+        girlSaved = false
+        girlHelp = rnd.nextFloat() < 0.55f
+        if (girlHelp) {
+            val e = spawnEnemy(true)
+            e.captor = true
+        }
+    }
+
     private fun hitPlayer() {
         if (invuln > 0f) return
         shake = 10f
@@ -921,7 +1048,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             return
         }
         hearts--
-        invuln = 1.3f
+        invuln = when (difficulty) { 0 -> 2.5f; 1 -> 1.3f; else -> 1f }
         if (hearts <= 0) {
             state = State.OVER
             stateT = 0f
@@ -954,10 +1081,12 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         obstacles.add(Obstacle(w + 5f * u, ow * u, oh * u, kind))
     }
 
-    private fun spawnEnemy() {
-        val e = Enemy(w + 6f * u, false, 0.5f + rnd.nextFloat() * 1.2f, false)
-        e.nextLow = stage() >= 2 && rnd.nextFloat() < 0.25f
+    private fun spawnEnemy(captor: Boolean): Enemy {
+        val e = Enemy(w + (if (captor) 14f else 6f) * u, false, 0.6f + rnd.nextFloat() * 1.2f, false, enemyHp())
+        if (difficulty == 0) e.fireT += 1f
+        e.captor = captor
         enemies.add(e)
+        return e
     }
 
     private fun spawnVehicle() {
@@ -970,8 +1099,9 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
 
     private fun spawnSupply(x: Float) {
         val r = rnd.nextFloat()
+        val hp = if (difficulty == 0) 0.35f else 0.2f
         val kind = when {
-            r < 0.2f && hearts < maxHearts -> P_HEALTH
+            r < hp && hearts < maxHearts -> P_HEALTH
             r < 0.55f -> P_GRENADE
             else -> P_AMMO
         }
@@ -991,10 +1121,11 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         berm = Berm(bx)
         obstacles.removeAll { it.x > bx - 30f * u }
         pickups.removeAll { it.x > bx - 10f * u }
-        enemies.add(Enemy(bx + w * 0.55f, true, 1.5f, true))
-        enemies.add(Enemy(bx + w * 0.30f, false, 2f, true))
-        if (stage() >= 3) enemies.add(Enemy(bx + w * 0.42f, false, 2.6f, true))
-        if (stage() >= 5) enemies.add(Enemy(bx + w * 0.66f, true, 2.2f, true).also { it.cycleT = 1.2f })
+        val hp = enemyHp()
+        enemies.add(Enemy(bx + w * 0.55f, true, 1.5f, true, hp + 1))
+        if (difficulty > 0 || stage() >= 4) enemies.add(Enemy(bx + w * 0.30f, false, 2f, true, hp))
+        if (difficulty > 0 && stage() >= 3) enemies.add(Enemy(bx + w * 0.42f, false, 2.6f, true, hp))
+        if (difficulty == 2 || stage() >= 6) enemies.add(Enemy(bx + w * 0.66f, true, 2.2f, true, hp + 1).also { it.cycleT = 1.2f })
     }
 
     // ---------------------------------------------------------------- rendering helpers
@@ -1023,13 +1154,37 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
 
     private fun button(c: Canvas, id: Int, r: RectF, label: String, accent: Int = NEON, filled: Boolean = false) {
         buttons.add(UiBtn(id, RectF(r)))
+        val rad = r.height() / 2f
         if (filled) {
-            panel(c, r, r.height() / 2f, accent, 0)
-            drawText(c, label, r.centerX(), r.centerY() + 1.6f * u, 4.4f * u, Color.rgb(8, 14, 22))
+            paint.color = alpha(accent, 60)
+            rect2.set(r.left - 0.8f * u, r.top - 0.8f * u, r.right + 0.8f * u, r.bottom + 0.8f * u)
+            c.drawRoundRect(rect2, rad + 0.8f * u, rad + 0.8f * u, paint)
+            panel(c, r, rad, accent, 0)
+            paint.color = Color.argb(60, 255, 255, 255)
+            rect2.set(r.left + rad * 0.5f, r.top + 0.6f * u, r.right - rad * 0.5f, r.centerY() - 0.4f * u)
+            c.drawRoundRect(rect2, rad, rad, paint)
+            drawText(c, label, r.centerX(), r.centerY() + 1.6f * u, 4.4f * u, Color.rgb(6, 12, 20))
         } else {
-            panel(c, r, r.height() / 2f, PANEL, accent)
+            panel(c, r, rad, PANEL, alpha(accent, 200))
+            paint.color = Color.argb(25, 255, 255, 255)
+            rect2.set(r.left + rad * 0.5f, r.top + 0.6f * u, r.right - rad * 0.5f, r.centerY() - 0.4f * u)
+            c.drawRoundRect(rect2, rad, rad, paint)
             drawText(c, label, r.centerX(), r.centerY() + 1.5f * u, 4f * u, Color.WHITE)
         }
+    }
+
+    /** modern round HUD button: glow ring, glass body, highlight */
+    private fun roundButton(c: Canvas, cx: Float, cy: Float, r: Float, accent: Int, active: Boolean) {
+        paint.color = alpha(accent, if (active) 110 else 40)
+        c.drawCircle(cx, cy, r + 1.2f * u, paint)
+        paint.color = if (active) alpha(accent, 210) else PANEL
+        c.drawCircle(cx, cy, r, paint)
+        line.color = alpha(accent, 220)
+        line.strokeWidth = 0.35f * u
+        c.drawCircle(cx, cy, r, line)
+        paint.color = Color.argb(30, 255, 255, 255)
+        rect2.set(cx - r * 0.7f, cy - r * 0.85f, cx + r * 0.7f, cy - r * 0.05f)
+        c.drawOval(rect2, paint)
     }
 
     private fun heart(c: Canvas, cx: Float, cy: Float, s: Float, color: Int) {
@@ -1042,12 +1197,35 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         c.drawPath(path, paint)
     }
 
-    private fun chevron(c: Canvas, cx: Float, cy: Float, s: Float, up: Boolean, color: Int) {
-        line.color = color
-        line.strokeWidth = 0.9f * u
+    private fun arrowIcon(c: Canvas, cx: Float, cy: Float, s: Float, up: Boolean, color: Int) {
         val d = if (up) -1f else 1f
-        c.drawLine(cx - s, cy - d * s * 0.4f, cx, cy + d * s * 0.5f, line)
-        c.drawLine(cx, cy + d * s * 0.5f, cx + s, cy - d * s * 0.4f, line)
+        paint.color = color
+        path.reset()
+        path.moveTo(cx, cy + d * s)
+        path.lineTo(cx - s * 0.9f, cy)
+        path.lineTo(cx - s * 0.35f, cy)
+        path.lineTo(cx - s * 0.35f, cy - d * s * 0.8f)
+        path.lineTo(cx + s * 0.35f, cy - d * s * 0.8f)
+        path.lineTo(cx + s * 0.35f, cy)
+        path.lineTo(cx + s * 0.9f, cy)
+        path.close()
+        c.drawPath(path, paint)
+    }
+
+    private fun grenadeIcon(c: Canvas, cx: Float, cy: Float, s: Float, color: Int) {
+        paint.color = color
+        rect2.set(cx - s * 0.75f, cy - s * 0.55f, cx + s * 0.75f, cy + s * 1.05f)
+        c.drawOval(rect2, paint)
+        paint.color = shade(color, 0.6f)
+        c.drawRect(cx - s * 0.75f, cy + s * 0.2f, cx + s * 0.75f, cy + s * 0.32f, paint)
+        c.drawRect(cx - 0.06f * s, cy - s * 0.5f, cx + 0.06f * s, cy + s, paint)
+        paint.color = color
+        rect2.set(cx - s * 0.35f, cy - s * 0.85f, cx + s * 0.35f, cy - s * 0.45f)
+        c.drawRoundRect(rect2, 0.1f * s, 0.1f * s, paint)
+        line.color = color
+        line.strokeWidth = 0.18f * s
+        c.drawLine(cx + s * 0.25f, cy - s * 0.75f, cx + s * 0.85f, cy - s * 0.2f, line)
+        c.drawCircle(cx - s * 0.55f, cy - s * 0.75f, s * 0.22f, line)
     }
 
     // ---------------------------------------------------------------- render
@@ -1063,6 +1241,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         drawFar(c, bio)
         drawMid(c, bio)
         drawGround(c, bio)
+        drawNearProps(c, bio)
         for (o in obstacles) drawObstacle(c, o)
         for (p in pickups) drawPickup(c, p)
         for (s in stars) drawStar(c, s)
@@ -1070,44 +1249,30 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         drawPlayer(c)
         berm?.let { drawBerm(c, it.x, 16f * u, 3) }
 
-        for (b in bullets) {
-            line.color = if (b.low) Color.rgb(255, 70, 60) else Color.rgb(255, 220, 80)
-            line.strokeWidth = 0.7f * u
-            val len = max(1f, sqrt(b.vx * b.vx + b.vy * b.vy))
-            c.drawLine(b.x, b.y, b.x - b.vx / len * 3f * u, b.y - b.vy / len * 3f * u, line)
-        }
+        for (s in shots) drawShot(c, s)
         for (g in grenadesInAir) {
-            paint.color = Color.rgb(50, 70, 40)
-            c.drawCircle(g.x, g.y, 1.3f * u, paint)
-            paint.color = Color.rgb(255, 80, 60)
-            c.drawCircle(g.x + 0.6f * u, g.y - 0.9f * u, 0.4f * u, paint)
+            paint.color = Color.argb(60, 0, 0, 0)
+            rect2.set(g.x - 1.5f * u, groundY - 0.5f * u, g.x + 1.5f * u, groundY + 0.5f * u)
+            c.drawOval(rect2, paint)
+            grenadeIcon(c, g.x, g.y, 1.6f * u, Color.rgb(70, 96, 50))
         }
         for (b in blasts) {
             val p = b.t / 0.6f
-            paint.color = Color.argb((220 * (1f - p)).toInt().coerceIn(0, 255), 255, 160, 40)
-            c.drawCircle(b.x, b.y, (6f + p * 16f) * u, paint)
-            paint.color = Color.argb((255 * (1f - p)).toInt().coerceIn(0, 255), 255, 240, 160)
-            c.drawCircle(b.x, b.y, (3f + p * 8f) * u, paint)
-        }
-        line.strokeWidth = 0.35f * u
-        for (t in tracers) {
-            val a = (255 * (t.t / 0.15f)).toInt().coerceIn(0, 255)
-            line.color = Color.argb(a, Color.red(t.color), Color.green(t.color), Color.blue(t.color))
-            c.drawLine(t.x1, t.y1, t.x2, t.y2, line)
-        }
-        if (aimT > 0f && state == State.PLAY) {
-            line.color = Color.argb(230, 255, 60, 60)
-            line.strokeWidth = 0.35f * u
-            c.drawCircle(aimX, aimY, 3f * u, line)
-            c.drawLine(aimX - 5f * u, aimY, aimX - 1.5f * u, aimY, line)
-            c.drawLine(aimX + 1.5f * u, aimY, aimX + 5f * u, aimY, line)
-            c.drawLine(aimX, aimY - 5f * u, aimX, aimY - 1.5f * u, line)
-            c.drawLine(aimX, aimY + 1.5f * u, aimX, aimY + 5f * u, line)
+            paint.color = Color.argb((120 * (1f - p)).toInt().coerceIn(0, 255), 60, 50, 40)
+            c.drawCircle(b.x, b.y - p * 6f * u, (8f + p * 18f) * u, paint)
+            paint.color = Color.argb((220 * (1f - p)).toInt().coerceIn(0, 255), 255, 140, 30)
+            c.drawCircle(b.x, b.y, (6f + p * 14f) * u, paint)
+            paint.color = Color.argb((255 * (1f - p)).toInt().coerceIn(0, 255), 255, 240, 170)
+            c.drawCircle(b.x, b.y, (3f + p * 7f) * u, paint)
         }
         c.restore()
+        c.drawRect(0f, 0f, w, h, vignettePaint)
 
         when (state) {
-            State.PLAY -> drawHud(c, bio)
+            State.PLAY -> {
+                drawHud(c, bio)
+                if (pickerOpen) drawPicker(c)
+            }
             State.PAUSE -> { drawHud(c, bio); drawPause(c) }
             State.MENU -> drawMenu(c)
             State.SETTINGS -> drawSettings(c)
@@ -1116,27 +1281,59 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         }
     }
 
+    private fun drawShot(c: Canvas, s: Shot) {
+        // small fiery red round
+        val dir = if (s.vx > 0f) 1f else -1f
+        paint.color = Color.argb(70, 255, 70, 20)
+        c.drawCircle(s.x, s.y, 1.7f * u, paint)
+        line.color = Color.rgb(230, 40, 20)
+        line.strokeWidth = 1.0f * u
+        c.drawLine(s.x - dir * 2.4f * u, s.y, s.x, s.y, line)
+        line.color = Color.rgb(255, 150, 40)
+        line.strokeWidth = 0.6f * u
+        c.drawLine(s.x - dir * 1.4f * u, s.y, s.x, s.y, line)
+        paint.color = Color.rgb(255, 240, 180)
+        c.drawCircle(s.x, s.y, 0.3f * u, paint)
+    }
+
     private fun drawSky(c: Canvas, bio: Biome) {
         if (shaderBiome != bio || shaderH != h) {
             skyPaint.shader = LinearGradient(0f, 0f, 0f, groundY, bio.skyTop, bio.skyBottom, Shader.TileMode.CLAMP)
             groundPaint.shader = LinearGradient(0f, groundY, 0f, h, bio.ground, bio.groundDark, Shader.TileMode.CLAMP)
+            hazePaint.shader = LinearGradient(0f, groundY - 40f * u, 0f, groundY, alpha(bio.skyBottom, 0), alpha(bio.skyBottom, 150), Shader.TileMode.CLAMP)
             shaderBiome = bio
             shaderH = h
         }
         c.drawRect(-10f * u, -10f * u, w + 10f * u, groundY + 1f, skyPaint)
         val sx = w * 0.78f
-        val sy = h * 0.2f
-        paint.color = Color.argb(50, 255, 240, 200)
-        c.drawCircle(sx, sy, 14f * u, paint)
-        paint.color = if (bio == Biome.CITY) Color.rgb(230, 235, 245) else Color.rgb(255, 244, 210)
-        c.drawCircle(sx, sy, 6.5f * u, paint)
+        val sy = h * 0.18f
+        paint.color = Color.argb(40, 255, 240, 200)
+        c.drawCircle(sx, sy, 18f * u, paint)
+        paint.color = Color.argb(70, 255, 240, 200)
+        c.drawCircle(sx, sy, 10f * u, paint)
+        paint.color = Color.rgb(255, 246, 220)
+        c.drawCircle(sx, sy, 6f * u, paint)
+        // clouds
+        val cw = w * 0.45f
+        for (k in 0 until 4) {
+            var cx = (k * cw - farOff * 0.6f) % (cw * 4f)
+            if (cx < -cw) cx += cw * 4f
+            val cy = h * (0.1f + hash(k * 11) * 0.18f)
+            paint.color = Color.argb(150, 255, 255, 255)
+            rect2.set(cx, cy, cx + 22f * u, cy + 6f * u)
+            c.drawOval(rect2, paint)
+            rect2.set(cx + 5f * u, cy - 3.5f * u, cx + 16f * u, cy + 4f * u)
+            c.drawOval(rect2, paint)
+            paint.color = Color.argb(60, 160, 180, 210)
+            rect2.set(cx + 2f * u, cy + 3f * u, cx + 20f * u, cy + 6.5f * u)
+            c.drawOval(rect2, paint)
+        }
     }
 
     private fun drawFar(c: Canvas, bio: Biome) {
         val spacing = 34f * u
         val start = floor(farOff / spacing).toInt()
         val count = (w / spacing).toInt() + 3
-        paint.color = bio.far
         for (k in -1 until count) {
             val idx = start + k
             val x = idx * spacing - farOff
@@ -1144,173 +1341,601 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             if (bio == Biome.CITY) {
                 var bx = x
                 for (j in 0 until 3) {
-                    val bh = (22f + hash(idx * 7 + j) * 30f) * u
+                    val bh = (26f + hash(idx * 7 + j) * 34f) * u
+                    paint.color = bio.far
                     c.drawRect(bx, groundY - bh, bx + 10f * u, groundY, paint)
+                    paint.color = shade(bio.far, 0.85f)
+                    c.drawRect(bx + 7.5f * u, groundY - bh, bx + 10f * u, groundY, paint)
+                    if (hash(idx * 7 + j + 50) > 0.7f) {
+                        paint.color = bio.far
+                        c.drawRect(bx + 4.6f * u, groundY - bh - 5f * u, bx + 5.2f * u, groundY - bh, paint)
+                        paint.color = Color.rgb(255, 60, 60)
+                        c.drawCircle(bx + 4.9f * u, groundY - bh - 5f * u, 0.5f * u, paint)
+                    }
                     bx += 11f * u
                 }
             } else {
+                val peak = (20f + r * 24f) * u
+                paint.color = bio.far
                 path.reset()
                 path.moveTo(x - spacing * 0.4f, groundY)
-                path.lineTo(x + spacing * 0.5f, groundY - (18f + r * 22f) * u)
+                path.lineTo(x + spacing * 0.5f, groundY - peak)
                 path.lineTo(x + spacing * 1.4f, groundY)
                 path.close()
                 c.drawPath(path, paint)
+                paint.color = shade(bio.far, 0.85f)
+                path.reset()
+                path.moveTo(x + spacing * 0.5f, groundY - peak)
+                path.lineTo(x + spacing * 1.4f, groundY)
+                path.lineTo(x + spacing * 0.7f, groundY)
+                path.close()
+                c.drawPath(path, paint)
+                if (bio != Biome.DESERT && r > 0.5f) {
+                    paint.color = Color.argb(220, 250, 250, 255)
+                    path.reset()
+                    path.moveTo(x + spacing * 0.5f, groundY - peak)
+                    path.lineTo(x + spacing * 0.5f - peak * 0.18f, groundY - peak * 0.8f)
+                    path.lineTo(x + spacing * 0.5f + peak * 0.2f, groundY - peak * 0.8f)
+                    path.close()
+                    c.drawPath(path, paint)
+                }
             }
         }
+        c.drawRect(-10f * u, groundY - 40f * u, w + 10f * u, groundY, hazePaint)
     }
 
+    private val cityPalette = intArrayOf(
+        Color.rgb(198, 182, 158), Color.rgb(156, 84, 66), Color.rgb(88, 112, 136),
+        Color.rgb(222, 222, 214), Color.rgb(122, 126, 132), Color.rgb(176, 150, 120)
+    )
+
     private fun drawMid(c: Canvas, bio: Biome) {
-        val spacing = when (bio) {
-            Biome.CITY -> 20f * u
-            Biome.VILLAGE -> 28f * u
-            Biome.DESERT -> 40f * u
-            Biome.ROAD -> 32f * u
-        }
+        val spacing = midSpacing(bio)
         val start = floor(midOff / spacing).toInt()
         val count = (w / spacing).toInt() + 3
         for (k in -1 until count) {
             val idx = start + k
             val x = idx * spacing - midOff
-            val r = hash(idx)
             when (bio) {
-                Biome.CITY -> {
-                    val bw = spacing * 0.86f
-                    val bh = (20f + r * 30f) * u
-                    paint.color = bio.mid
-                    c.drawRect(x, groundY - bh, x + bw, groundY, paint)
-                    paint.color = Color.argb(60, 255, 255, 255)
-                    c.drawRect(x, groundY - bh, x + bw, groundY - bh + 0.6f * u, paint)
-                    var row = 0
-                    var wy = groundY - bh + 2.5f * u
-                    while (wy < groundY - 5f * u) {
-                        var col = 0
-                        var wx = x + 2f * u
-                        while (wx < x + bw - 3f * u) {
-                            val hv = hash(idx * 97 + row * 13 + col)
-                            if (hv > 0.5f) {
-                                paint.color = if (hv > 0.85f) Color.argb(220, 0, 229, 255) else Color.argb(200, 255, 222, 140)
-                                c.drawRect(wx, wy, wx + 2f * u, wy + 2.4f * u, paint)
-                            }
-                            wx += 4f * u
-                            col++
-                        }
-                        wy += 5f * u
-                        row++
-                    }
-                }
-                Biome.VILLAGE -> {
-                    if (r > 0.35f) {
-                        val hw = 14f * u
-                        val hh = 10f * u
-                        paint.color = Color.rgb(206, 172, 120)
-                        c.drawRect(x, groundY - hh, x + hw, groundY, paint)
-                        paint.color = Color.rgb(160, 74, 52)
-                        path.reset()
-                        path.moveTo(x - 1.5f * u, groundY - hh)
-                        path.lineTo(x + hw / 2f, groundY - hh - 7f * u)
-                        path.lineTo(x + hw + 1.5f * u, groundY - hh)
-                        path.close()
-                        c.drawPath(path, paint)
-                        paint.color = Color.rgb(90, 60, 40)
-                        c.drawRect(x + hw * 0.4f, groundY - 5.5f * u, x + hw * 0.6f, groundY, paint)
-                        paint.color = Color.rgb(255, 214, 120)
-                        c.drawRect(x + hw * 0.12f, groundY - 8f * u, x + hw * 0.3f, groundY - 6f * u, paint)
-                    } else {
-                        paint.color = Color.rgb(100, 70, 40)
-                        c.drawRect(x + 4f * u, groundY - 9f * u, x + 5.5f * u, groundY, paint)
-                        paint.color = Color.rgb(56, 124, 58)
-                        c.drawCircle(x + 4.75f * u, groundY - 12f * u, 5.5f * u, paint)
-                        paint.color = Color.rgb(76, 150, 70)
-                        c.drawCircle(x + 3.5f * u, groundY - 13.5f * u, 3f * u, paint)
-                    }
-                }
-                Biome.DESERT -> {
-                    paint.color = bio.mid
-                    rect.set(x - spacing * 0.2f, groundY - 10f * u - r * 8f * u, x + spacing * 1.2f, groundY + 10f * u)
-                    c.drawOval(rect, paint)
-                    if (r > 0.55f) {
-                        paint.color = Color.rgb(64, 124, 70)
-                        val cx = x + spacing * 0.5f
-                        rect.set(cx - 1.2f * u, groundY - 11f * u, cx + 1.2f * u, groundY)
-                        c.drawRoundRect(rect, u, u, paint)
-                        rect.set(cx - 4f * u, groundY - 8f * u, cx - 2.6f * u, groundY - 4f * u)
-                        c.drawRoundRect(rect, u, u, paint)
-                        c.drawRect(cx - 4f * u, groundY - 5f * u, cx, groundY - 3.8f * u, paint)
-                    }
-                }
-                Biome.ROAD -> {
-                    paint.color = Color.rgb(80, 70, 60)
-                    c.drawRect(x, groundY - 30f * u, x + 1f * u, groundY, paint)
-                    c.drawRect(x - 3f * u, groundY - 28f * u, x + 4f * u, groundY - 27f * u, paint)
-                    line.color = Color.rgb(30, 30, 30)
-                    line.strokeWidth = 0.25f * u
-                    c.drawLine(x + 4f * u, groundY - 27.5f * u, x + spacing - 3f * u, groundY - 25.5f * u, line)
-                    paint.color = Color.rgb(150, 150, 155)
-                    c.drawRect(x, groundY - 4f * u, x + spacing, groundY - 3f * u, paint)
-                    c.drawRect(x + spacing * 0.5f, groundY - 4f * u, x + spacing * 0.5f + 0.8f * u, groundY, paint)
-                    if (r > 0.7f) {
-                        paint.color = Color.rgb(20, 120, 70)
-                        rect.set(x + 8f * u, groundY - 22f * u, x + 20f * u, groundY - 15f * u)
-                        c.drawRoundRect(rect, 0.6f * u, 0.6f * u, paint)
-                        paint.color = Color.rgb(90, 90, 90)
-                        c.drawRect(x + 13.5f * u, groundY - 15f * u, x + 14.5f * u, groundY, paint)
-                    }
+                Biome.CITY -> drawCityBuilding(c, idx, x, spacing)
+                Biome.VILLAGE -> drawVillageItem(c, idx, x, spacing)
+                Biome.DESERT -> drawDesertItem(c, idx, x, spacing)
+                Biome.ROAD -> drawRoadItem(c, idx, x, spacing)
+            }
+        }
+    }
+
+    /** a 3D-looking box: front face, right side face and roof */
+    private fun box3d(c: Canvas, x: Float, top: Float, bw: Float, bottom: Float, color: Int, depth: Float) {
+        val dy = depth * 0.55f
+        paint.color = shade(color, 0.62f)
+        path.reset()
+        path.moveTo(x + bw, bottom)
+        path.lineTo(x + bw, top)
+        path.lineTo(x + bw + depth, top - dy)
+        path.lineTo(x + bw + depth, bottom - dy)
+        path.close()
+        c.drawPath(path, paint)
+        paint.color = shade(color, 1.12f)
+        path.reset()
+        path.moveTo(x, top)
+        path.lineTo(x + depth, top - dy)
+        path.lineTo(x + bw + depth, top - dy)
+        path.lineTo(x + bw, top)
+        path.close()
+        c.drawPath(path, paint)
+        paint.color = color
+        c.drawRect(x, top, x + bw, bottom, paint)
+        c.drawRect(x, top, x + bw, bottom, shadePaint)
+    }
+
+    private fun drawWindow(c: Canvas, x: Float, y: Float, ww: Float, wh: Float, lit: Boolean, frame: Int, seed: Int) {
+        paint.color = frame
+        rect2.set(x - 0.35f * u, y - 0.35f * u, x + ww + 0.35f * u, y + wh + 0.35f * u)
+        c.drawRect(rect2, paint)
+        paint.color = if (lit) Color.rgb(255, 214, 130) else Color.rgb(54, 72, 96)
+        c.drawRect(x, y, x + ww, y + wh, paint)
+        if (lit) {
+            paint.color = Color.argb(90, 255, 160, 80)
+            c.drawRect(x, y, x + ww * 0.35f, y + wh, paint)
+        } else {
+            line.color = Color.argb(80, 255, 255, 255)
+            line.strokeWidth = 0.3f * u
+            c.drawLine(x + ww * 0.2f, y + wh * 0.8f, x + ww * 0.7f, y + wh * 0.15f, line)
+        }
+        paint.color = frame
+        c.drawRect(x + ww / 2f - 0.15f * u, y, x + ww / 2f + 0.15f * u, y + wh, paint)
+        paint.color = shade(frame, 0.8f)
+        c.drawRect(x - 0.6f * u, y + wh + 0.35f * u, x + ww + 0.6f * u, y + wh + 0.9f * u, paint)
+        if (hash(seed) > 0.85f) {
+            // AC unit
+            paint.color = Color.rgb(200, 200, 196)
+            c.drawRect(x + ww * 0.1f, y + wh + 0.9f * u, x + ww * 0.9f, y + wh + 2.4f * u, paint)
+            paint.color = Color.rgb(130, 130, 128)
+            c.drawCircle(x + ww * 0.5f, y + wh + 1.65f * u, 0.5f * u, paint)
+        }
+    }
+
+    private fun drawGirl(c: Canvas, wx: Float, wy: Float, ww: Float, wh: Float) {
+        // lit window with a girl
+        paint.color = Color.rgb(255, 226, 160)
+        c.drawRect(wx, wy, wx + ww, wy + wh, paint)
+        val cx = wx + ww / 2f
+        val hy = wy + wh * 0.42f
+        paint.color = Color.rgb(70, 40, 24)
+        rect2.set(cx - 1.3f * u, hy - 1.3f * u, cx + 1.3f * u, hy + 2.4f * u)
+        c.drawRoundRect(rect2, 1.2f * u, 1.2f * u, paint)
+        paint.color = Color.rgb(240, 198, 160)
+        c.drawCircle(cx, hy, 0.95f * u, paint)
+        paint.color = if (girlHelp) Color.rgb(230, 60, 110) else Color.rgb(250, 110, 170)
+        rect2.set(cx - 1.4f * u, hy + 1.1f * u, cx + 1.4f * u, wy + wh)
+        c.drawRoundRect(rect2, 0.8f * u, 0.8f * u, paint)
+        line.color = Color.rgb(240, 198, 160)
+        line.strokeWidth = 0.45f * u
+        val wave = sin(time * (if (girlHelp) 14f else 8f)) * 0.6f
+        c.drawLine(cx + 1.2f * u, hy + 1.5f * u, cx + 1.2f * u + sin(-0.6f + wave) * 2.4f * u, hy + 1.5f * u - cos(-0.6f + wave) * 2.4f * u, line)
+        if (girlHelp) {
+            c.drawLine(cx - 1.2f * u, hy + 1.5f * u, cx - 1.2f * u - sin(-0.6f - wave) * 2.4f * u, hy + 1.5f * u - cos(-0.6f - wave) * 2.4f * u, line)
+        }
+        paint.color = Color.argb(140, 120, 70, 40)
+        c.drawRect(wx, wy, wx + ww * 0.15f, wy + wh, paint)
+        c.drawRect(wx + ww * 0.85f, wy, wx + ww, wy + wh, paint)
+        // speech bubble
+        val label = if (girlHelp) tr("کمک!", "Help!") else if (girlSaved) tr("مرسی!", "Thanks!") else tr("سلام!", "Hi!")
+        text.textSize = 2.8f * u
+        val tw = text.measureText(label) + 3f * u
+        val bx = cx + 2f * u
+        val by = wy - 5.5f * u
+        rect2.set(bx, by, bx + tw, by + 4.4f * u)
+        val bubble = if (girlHelp) Color.rgb(255, 70, 80) else Color.WHITE
+        paint.color = bubble
+        c.drawRoundRect(rect2, 1.8f * u, 1.8f * u, paint)
+        path.reset()
+        path.moveTo(bx + 1f * u, by + 4.2f * u)
+        path.lineTo(bx + 0.4f * u, by + 6f * u)
+        path.lineTo(bx + 2.6f * u, by + 4.2f * u)
+        path.close()
+        c.drawPath(path, paint)
+        drawText(c, label, rect2.centerX(), by + 3.2f * u, 2.8f * u, if (girlHelp) Color.WHITE else Color.rgb(30, 30, 40))
+    }
+
+    private fun drawCityBuilding(c: Canvas, idx: Int, x: Float, spacing: Float) {
+        val r = hash(idx)
+        val bw = spacing * 0.78f
+        val bh = (24f + r * 32f) * u
+        val top = groundY - bh
+        val col = cityPalette[(hash(idx * 5 + 2) * cityPalette.size).toInt().coerceIn(0, cityPalette.size - 1)]
+        box3d(c, x, top, bw, groundY, col, 3.2f * u)
+        // cornice
+        paint.color = shade(col, 0.8f)
+        c.drawRect(x - 0.5f * u, top, x + bw + 0.5f * u, top + 1f * u, paint)
+        // roof props
+        val rp = hash(idx * 13 + 4)
+        if (rp > 0.6f) {
+            paint.color = Color.rgb(120, 110, 100)
+            c.drawRect(x + bw * 0.6f, top - 4f * u, x + bw * 0.85f, top - 0.6f * u, paint)
+            paint.color = Color.rgb(90, 80, 70)
+            c.drawRect(x + bw * 0.6f, top - 4.6f * u, x + bw * 0.85f, top - 4f * u, paint)
+        } else if (rp > 0.3f) {
+            line.color = Color.rgb(50, 50, 55)
+            line.strokeWidth = 0.25f * u
+            c.drawLine(x + bw * 0.3f, top, x + bw * 0.3f, top - 6f * u, line)
+            c.drawLine(x + bw * 0.22f, top - 4.5f * u, x + bw * 0.38f, top - 4.5f * u, line)
+        }
+        val glass = col == cityPalette[2]
+        val frame = if (glass) Color.rgb(60, 80, 100) else shade(col, 1.2f)
+        val ww = 2.8f * u
+        val wh = 3.4f * u
+        val cols = max(1, ((bw - 2f * u) / 5f / u).toInt())
+        val gap = (bw - cols * ww) / (cols + 1)
+        var row = 0
+        var wy = top + 2.5f * u
+        val girlHere = idx == girlIdx && girlBiome == Biome.CITY
+        while (wy < groundY - 10f * u) {
+            for (col2 in 0 until cols) {
+                val wx = x + gap + col2 * (ww + gap)
+                if (girlHere && row == 1 && col2 == 0) {
+                    paint.color = frame
+                    c.drawRect(wx - 0.35f * u, wy - 0.35f * u, wx + ww + 0.35f * u, wy + wh + 0.35f * u, paint)
+                    drawGirl(c, wx, wy, ww, wh)
+                } else {
+                    drawWindow(c, wx, wy, ww, wh, hash(idx * 97 + row * 13 + col2) > 0.72f, frame, idx * 31 + row * 7 + col2)
                 }
             }
+            wy += 5.6f * u
+            row++
+        }
+        // ground floor shop
+        val shopTop = groundY - 8f * u
+        val awning = when ((hash(idx * 17) * 4).toInt()) {
+            0 -> Color.rgb(200, 50, 50)
+            1 -> Color.rgb(30, 130, 90)
+            2 -> Color.rgb(40, 90, 170)
+            else -> Color.rgb(220, 150, 30)
+        }
+        paint.color = Color.rgb(40, 54, 66)
+        c.drawRect(x + 1f * u, shopTop + 2.5f * u, x + bw - 1f * u, groundY, paint)
+        paint.color = Color.argb(120, 255, 230, 170)
+        c.drawRect(x + 1.5f * u, shopTop + 3f * u, x + bw * 0.6f, groundY - 0.5f * u, paint)
+        paint.color = Color.rgb(80, 60, 44)
+        c.drawRect(x + bw * 0.68f, shopTop + 3f * u, x + bw * 0.86f, groundY, paint)
+        // awning stripes
+        val stripes = 6
+        val sw = (bw - 1f * u) / stripes
+        for (i in 0 until stripes) {
+            paint.color = if (i % 2 == 0) awning else Color.rgb(245, 245, 240)
+            path.reset()
+            val ax = x + 0.5f * u + i * sw
+            path.moveTo(ax, shopTop)
+            path.lineTo(ax + sw, shopTop)
+            path.lineTo(ax + sw + 0.6f * u, shopTop + 2.6f * u)
+            path.lineTo(ax + 0.6f * u, shopTop + 2.6f * u)
+            path.close()
+            c.drawPath(path, paint)
+        }
+        // neon sign
+        if (hash(idx * 23) > 0.5f) {
+            val nc = if (hash(idx * 29) > 0.5f) NEON else Color.rgb(255, 60, 160)
+            paint.color = alpha(nc, 60)
+            rect2.set(x + bw * 0.15f, shopTop - 3.4f * u, x + bw * 0.6f, shopTop - 0.4f * u)
+            c.drawRoundRect(rect2, 0.6f * u, 0.6f * u, paint)
+            line.color = nc
+            line.strokeWidth = 0.3f * u
+            c.drawRoundRect(rect2, 0.6f * u, 0.6f * u, line)
+        }
+    }
+
+    private fun drawTree(c: Canvas, x: Float, base: Float, s: Float) {
+        val k = u * s
+        paint.color = Color.rgb(90, 62, 38)
+        c.drawRect(x - 0.7f * k, base - 9f * k, x + 0.7f * k, base, paint)
+        paint.color = Color.rgb(40, 96, 46)
+        c.drawCircle(x, base - 11f * k, 5f * k, paint)
+        c.drawCircle(x - 3.4f * k, base - 9f * k, 3.4f * k, paint)
+        c.drawCircle(x + 3.2f * k, base - 9.5f * k, 3.6f * k, paint)
+        paint.color = Color.rgb(66, 140, 64)
+        c.drawCircle(x - 1.2f * k, base - 12.5f * k, 3.4f * k, paint)
+        paint.color = Color.rgb(110, 180, 90)
+        c.drawCircle(x - 2.2f * k, base - 13.6f * k, 1.6f * k, paint)
+    }
+
+    private fun drawVillageItem(c: Canvas, idx: Int, x: Float, spacing: Float) {
+        val r = hash(idx)
+        if (r > 0.35f) {
+            val hw = 17f * u
+            val hh = (10f + hash(idx * 3) * 4f) * u
+            val wall = when ((hash(idx * 9) * 3).toInt()) {
+                0 -> Color.rgb(212, 172, 120)
+                1 -> Color.rgb(196, 150, 104)
+                else -> Color.rgb(226, 196, 150)
+            }
+            val top = groundY - hh
+            box3d(c, x, top, hw, groundY, wall, 3f * u)
+            // mud texture
+            line.color = alpha(shade(wall, 0.8f), 120)
+            line.strokeWidth = 0.2f * u
+            var ly = top + 2f * u
+            while (ly < groundY - 1f * u) {
+                c.drawLine(x + 0.5f * u, ly, x + hw - 0.5f * u, ly, line)
+                ly += 2.2f * u
+            }
+            if (hash(idx * 41) > 0.5f) {
+                // gable roof with tiles
+                paint.color = Color.rgb(166, 72, 50)
+                path.reset()
+                path.moveTo(x - 1.5f * u, top)
+                path.lineTo(x + hw / 2f, top - 7f * u)
+                path.lineTo(x + hw / 2f + 3f * u, top - 8.6f * u)
+                path.lineTo(x + hw + 4.5f * u, top - 1.6f * u)
+                path.lineTo(x + hw + 1.5f * u, top)
+                path.close()
+                c.drawPath(path, paint)
+                paint.color = Color.rgb(196, 92, 64)
+                path.reset()
+                path.moveTo(x - 1.5f * u, top)
+                path.lineTo(x + hw / 2f, top - 7f * u)
+                path.lineTo(x + hw + 1.5f * u, top)
+                path.close()
+                c.drawPath(path, paint)
+                paint.color = Color.rgb(120, 110, 100)
+                c.drawRect(x + hw * 0.7f, top - 7f * u, x + hw * 0.8f, top - 3f * u, paint)
+            } else {
+                paint.color = shade(wall, 0.85f)
+                c.drawRect(x - 0.4f * u, top - 1.2f * u, x + hw + 0.4f * u, top, paint)
+            }
+            // wooden door
+            paint.color = Color.rgb(110, 70, 36)
+            c.drawRect(x + hw * 0.42f, groundY - 6.5f * u, x + hw * 0.62f, groundY, paint)
+            paint.color = Color.rgb(80, 50, 26)
+            c.drawRect(x + hw * 0.52f - 0.1f * u, groundY - 6.5f * u, x + hw * 0.52f + 0.1f * u, groundY, paint)
+            paint.color = Color.rgb(220, 190, 80)
+            c.drawCircle(x + hw * 0.57f, groundY - 3.2f * u, 0.3f * u, paint)
+            // windows
+            val ww = 3f * u
+            val wh = 3.4f * u
+            val frame = Color.rgb(40, 110, 160)
+            val wy = groundY - hh + 2.5f * u
+            val wx1 = x + hw * 0.12f
+            val wx2 = x + hw * 0.72f
+            if (idx == girlIdx && girlBiome == Biome.VILLAGE) {
+                paint.color = frame
+                c.drawRect(wx1 - 0.35f * u, wy - 0.35f * u, wx1 + ww + 0.35f * u, wy + wh + 0.35f * u, paint)
+                drawGirl(c, wx1, wy, ww, wh)
+            } else {
+                drawWindow(c, wx1, wy, ww, wh, hash(idx * 61) > 0.6f, frame, idx * 5)
+            }
+            drawWindow(c, wx2, wy, ww, wh, hash(idx * 67) > 0.6f, frame, idx * 7)
+            // flower pots
+            paint.color = Color.rgb(170, 80, 50)
+            c.drawRect(wx2, wy + wh + 0.9f * u, wx2 + ww, wy + wh + 2f * u, paint)
+            paint.color = Color.rgb(255, 80, 120)
+            c.drawCircle(wx2 + 0.8f * u, wy + wh + 0.8f * u, 0.5f * u, paint)
+            paint.color = Color.rgb(255, 210, 60)
+            c.drawCircle(wx2 + 2.2f * u, wy + wh + 0.8f * u, 0.5f * u, paint)
+        } else {
+            drawTree(c, x + spacing * 0.4f, groundY, 1f + r)
+        }
+    }
+
+    private fun drawPalm(c: Canvas, x: Float, base: Float) {
+        line.color = Color.rgb(120, 86, 50)
+        line.strokeWidth = 1.2f * u
+        path.reset()
+        path.moveTo(x, base)
+        path.quadTo(x + 1f * u, base - 8f * u, x + 3f * u, base - 15f * u)
+        line.style = Paint.Style.STROKE
+        c.drawPath(path, line)
+        val tx = x + 3f * u
+        val ty = base - 15f * u
+        line.color = Color.rgb(50, 120, 60)
+        line.strokeWidth = 0.9f * u
+        for (i in 0 until 6) {
+            val a = -PI.toFloat() * (0.1f + i * 0.16f)
+            path.reset()
+            path.moveTo(tx, ty)
+            path.quadTo(tx + cos(a) * 4f * u, ty + sin(a) * 4f * u - 1f * u, tx + cos(a) * 7f * u, ty + sin(a) * 3f * u + 2f * u)
+            c.drawPath(path, line)
+        }
+    }
+
+    private fun drawDesertItem(c: Canvas, idx: Int, x: Float, spacing: Float) {
+        val r = hash(idx)
+        paint.color = Biome.DESERT.mid
+        rect.set(x - spacing * 0.2f, groundY - 10f * u - r * 8f * u, x + spacing * 1.2f, groundY + 10f * u)
+        c.drawOval(rect, paint)
+        paint.color = Color.argb(60, 120, 60, 20)
+        rect.set(x + spacing * 0.5f, groundY - 6f * u - r * 6f * u, x + spacing * 1.2f, groundY + 10f * u)
+        c.drawOval(rect, paint)
+        when {
+            r > 0.7f -> drawPalm(c, x + spacing * 0.5f, groundY)
+            r > 0.45f -> {
+                paint.color = Color.rgb(64, 124, 70)
+                val cx = x + spacing * 0.5f
+                rect.set(cx - 1.2f * u, groundY - 11f * u, cx + 1.2f * u, groundY)
+                c.drawRoundRect(rect, u, u, paint)
+                rect.set(cx - 4f * u, groundY - 8f * u, cx - 2.6f * u, groundY - 4f * u)
+                c.drawRoundRect(rect, u, u, paint)
+                c.drawRect(cx - 4f * u, groundY - 5f * u, cx, groundY - 3.8f * u, paint)
+            }
+            r > 0.3f -> {
+                // ruined arch
+                paint.color = Color.rgb(190, 150, 100)
+                c.drawRect(x, groundY - 12f * u, x + 3f * u, groundY, paint)
+                c.drawRect(x + 9f * u, groundY - 9f * u, x + 12f * u, groundY, paint)
+                rect.set(x, groundY - 16f * u, x + 12f * u, groundY - 8f * u)
+                line.color = Color.rgb(190, 150, 100)
+                line.strokeWidth = 2.2f * u
+                c.drawArc(rect, 180f, 120f, false, line)
+            }
+        }
+    }
+
+    private fun drawRoadItem(c: Canvas, idx: Int, x: Float, spacing: Float) {
+        val r = hash(idx)
+        paint.color = Color.rgb(80, 70, 60)
+        c.drawRect(x, groundY - 30f * u, x + 1f * u, groundY, paint)
+        c.drawRect(x - 3f * u, groundY - 28f * u, x + 4f * u, groundY - 27f * u, paint)
+        line.color = Color.rgb(30, 30, 30)
+        line.strokeWidth = 0.25f * u
+        c.drawLine(x + 4f * u, groundY - 27.5f * u, x + spacing - 3f * u, groundY - 25.5f * u, line)
+        if (r > 0.6f) {
+            // billboard
+            val bx = x + 8f * u
+            paint.color = Color.rgb(70, 70, 76)
+            c.drawRect(bx + 6f * u, groundY - 16f * u, bx + 7.2f * u, groundY, paint)
+            rect.set(bx, groundY - 27f * u, bx + 14f * u, groundY - 16f * u)
+            panel(c, rect, 0.8f * u, Color.rgb(16, 22, 34), NEON)
+            drawText(c, "GAMERUN", rect.centerX(), rect.centerY() + 1.2f * u, 3f * u, NEON)
+        } else if (r > 0.3f) {
+            paint.color = Color.rgb(20, 120, 70)
+            rect.set(x + 8f * u, groundY - 22f * u, x + 20f * u, groundY - 15f * u)
+            c.drawRoundRect(rect, 0.6f * u, 0.6f * u, paint)
+            line.color = Color.WHITE
+            line.strokeWidth = 0.2f * u
+            c.drawRoundRect(rect, 0.6f * u, 0.6f * u, line)
+            drawText(c, "→", rect.centerX(), rect.centerY() + 1.2f * u, 3.4f * u, Color.WHITE)
+            paint.color = Color.rgb(90, 90, 90)
+            c.drawRect(x + 13.5f * u, groundY - 15f * u, x + 14.5f * u, groundY, paint)
         }
     }
 
     private fun drawGround(c: Canvas, bio: Biome) {
         c.drawRect(-10f * u, groundY, w + 10f * u, h + 10f * u, groundPaint)
-        paint.color = Color.argb(90, 255, 255, 255)
-        c.drawRect(0f, groundY, w, groundY + 0.4f * u, paint)
-        if (bio == Biome.CITY || bio == Biome.ROAD) {
-            paint.color = Color.rgb(240, 220, 110)
-            val sp = 14f * u
-            var x = -(nearOff % sp)
-            while (x < w) {
-                c.drawRect(x, groundY + 8f * u, x + 7f * u, groundY + 9f * u, paint)
-                x += sp
+        when (bio) {
+            Biome.CITY -> {
+                // sidewalk with perspective tiles
+                paint.color = Color.rgb(160, 158, 152)
+                c.drawRect(-10f * u, groundY, w + 10f * u, groundY + 5f * u, paint)
+                line.color = Color.rgb(128, 126, 120)
+                line.strokeWidth = 0.2f * u
+                val sp = 6f * u
+                var tx = -(nearOff % sp) - sp
+                while (tx < w + sp) {
+                    c.drawLine(tx, groundY, tx - 1.6f * u, groundY + 5f * u, line)
+                    tx += sp
+                }
+                c.drawLine(0f, groundY + 2.5f * u, w, groundY + 2.5f * u, line)
+                paint.color = Color.rgb(118, 118, 116)
+                c.drawRect(-10f * u, groundY + 5f * u, w + 10f * u, groundY + 6.4f * u, paint)
+                paint.color = Color.rgb(190, 190, 186)
+                c.drawRect(-10f * u, groundY + 5f * u, w + 10f * u, groundY + 5.4f * u, paint)
+                laneDashes(c, groundY + 12.5f * u, Color.rgb(240, 240, 235))
             }
-        } else {
-            paint.color = bio.groundDark
-            val sp = 9f * u
-            val start = floor(nearOff / sp).toInt()
-            for (k in 0..(w / sp).toInt() + 1) {
-                val idx = start + k
-                val x = idx * sp - nearOff
-                val r = hash(idx * 7)
-                c.drawCircle(x, groundY + (3f + r * 12f) * u, (0.4f + r * 0.6f) * u, paint)
+            Biome.ROAD -> {
+                paint.color = Color.rgb(120, 110, 96)
+                c.drawRect(-10f * u, groundY, w + 10f * u, groundY + 3f * u, paint)
+                paint.color = Color.rgb(235, 235, 230)
+                c.drawRect(-10f * u, groundY + 3f * u, w + 10f * u, groundY + 3.6f * u, paint)
+                laneDashes(c, groundY + 11f * u, Color.rgb(250, 200, 40))
+            }
+            Biome.VILLAGE -> {
+                paint.color = Color.rgb(156, 122, 82)
+                c.drawRect(-10f * u, groundY, w + 10f * u, groundY + 5f * u, paint)
+                val sp = 7f * u
+                val start = floor(nearOff / sp).toInt()
+                for (k in 0..(w / sp).toInt() + 1) {
+                    val idx = start + k
+                    val x = idx * sp - nearOff
+                    val r = hash(idx * 7)
+                    paint.color = Color.rgb(126, 98, 66)
+                    rect2.set(x, groundY + (1f + r * 3f) * u, x + (1f + r) * u, groundY + (1.6f + r * 3f) * u)
+                    c.drawOval(rect2, paint)
+                    paint.color = Color.rgb(70, 120, 50)
+                    line.color = Color.rgb(70, 130, 50)
+                    line.strokeWidth = 0.3f * u
+                    val gy = groundY + (7f + r * 10f) * u
+                    c.drawLine(x, gy, x - 0.5f * u, gy - 1.5f * u, line)
+                    c.drawLine(x, gy, x + 0.6f * u, gy - 1.7f * u, line)
+                }
+            }
+            Biome.DESERT -> {
+                line.color = alpha(bio.groundDark, 140)
+                line.strokeWidth = 0.25f * u
+                val sp = 11f * u
+                val start = floor(nearOff / sp).toInt()
+                for (k in 0..(w / sp).toInt() + 1) {
+                    val idx = start + k
+                    val x = idx * sp - nearOff
+                    val r = hash(idx * 5)
+                    val yy = groundY + (3f + r * 12f) * u
+                    rect2.set(x, yy - 1f * u, x + 8f * u, yy + 1f * u)
+                    c.drawArc(rect2, 200f, 140f, false, line)
+                }
+            }
+        }
+        paint.color = Color.argb(60, 255, 255, 255)
+        c.drawRect(-10f * u, groundY, w + 10f * u, groundY + 0.3f * u, paint)
+    }
+
+    private fun laneDashes(c: Canvas, y: Float, color: Int) {
+        paint.color = color
+        val sp = 16f * u
+        var x = -(nearOff % sp)
+        while (x < w) {
+            path.reset()
+            path.moveTo(x, y)
+            path.lineTo(x + 8f * u, y)
+            path.lineTo(x + 7.4f * u, y + 1f * u)
+            path.lineTo(x - 0.6f * u, y + 1f * u)
+            path.close()
+            c.drawPath(path, paint)
+            x += sp
+        }
+    }
+
+    private fun drawNearProps(c: Canvas, bio: Biome) {
+        val sp = 46f * u
+        val start = floor(nearOff / sp).toInt()
+        for (k in -1..(w / sp).toInt() + 1) {
+            val idx = start + k
+            val x = idx * sp - nearOff
+            when (bio) {
+                Biome.CITY -> {
+                    // street lamp
+                    paint.color = Color.argb(50, 0, 0, 0)
+                    rect2.set(x - 2f * u, groundY - 0.4f * u, x + 2f * u, groundY + 0.6f * u)
+                    c.drawOval(rect2, paint)
+                    paint.color = Color.rgb(40, 44, 50)
+                    c.drawRect(x - 0.45f * u, groundY - 26f * u, x + 0.45f * u, groundY, paint)
+                    c.drawRect(x - 0.45f * u, groundY - 26f * u, x + 4.5f * u, groundY - 25.3f * u, paint)
+                    rect2.set(x + 3f * u, groundY - 25.6f * u, x + 6.4f * u, groundY - 24f * u)
+                    c.drawRoundRect(rect2, 0.5f * u, 0.5f * u, paint)
+                    paint.color = Color.argb(70, 255, 230, 160)
+                    c.drawCircle(x + 4.7f * u, groundY - 23.5f * u, 4f * u, paint)
+                    paint.color = Color.rgb(255, 240, 190)
+                    c.drawRect(x + 3.4f * u, groundY - 24.2f * u, x + 6f * u, groundY - 23.7f * u, paint)
+                    if (hash(idx * 3) > 0.5f) {
+                        // planter tree
+                        val tx = x + sp * 0.5f
+                        paint.color = Color.rgb(110, 110, 108)
+                        c.drawRect(tx - 3f * u, groundY - 3f * u, tx + 3f * u, groundY, paint)
+                        drawTree(c, tx, groundY - 3f * u, 0.8f)
+                    }
+                }
+                Biome.VILLAGE -> {
+                    paint.color = Color.rgb(130, 96, 60)
+                    for (j in 0 until 4) {
+                        c.drawRect(x + j * 3f * u, groundY - 5f * u, x + j * 3f * u + 0.7f * u, groundY, paint)
+                    }
+                    c.drawRect(x, groundY - 4.2f * u, x + 9.7f * u, groundY - 3.6f * u, paint)
+                    c.drawRect(x, groundY - 2.2f * u, x + 9.7f * u, groundY - 1.6f * u, paint)
+                    paint.color = Color.rgb(60, 120, 50)
+                    c.drawCircle(x + sp * 0.6f, groundY - 1.5f * u, 2.5f * u, paint)
+                    c.drawCircle(x + sp * 0.6f + 2.4f * u, groundY - 1.2f * u, 2f * u, paint)
+                }
+                Biome.DESERT -> {
+                    paint.color = Color.rgb(150, 116, 76)
+                    rect2.set(x, groundY - 2.6f * u, x + 5f * u, groundY + 0.4f * u)
+                    c.drawOval(rect2, paint)
+                    paint.color = Color.rgb(180, 146, 100)
+                    rect2.set(x + 0.6f * u, groundY - 2.4f * u, x + 3f * u, groundY - 1f * u)
+                    c.drawOval(rect2, paint)
+                }
+                Biome.ROAD -> {
+                    paint.color = Color.rgb(230, 230, 226)
+                    c.drawRect(x, groundY - 4f * u, x + 0.8f * u, groundY, paint)
+                    paint.color = Color.rgb(230, 40, 40)
+                    c.drawRect(x, groundY - 3.6f * u, x + 0.8f * u, groundY - 2.8f * u, paint)
+                }
             }
         }
     }
 
+    private fun shadow(c: Canvas, x: Float, halfW: Float, height: Float) {
+        val a = (70 * (1f - min(1f, height / (40f * u)))).toInt()
+        paint.color = Color.argb(max(15, a), 0, 0, 0)
+        rect2.set(x - halfW, groundY - 0.6f * u, x + halfW, groundY + 0.9f * u)
+        c.drawOval(rect2, paint)
+    }
+
     private fun drawObstacle(c: Canvas, o: Obstacle) {
         if (o.x > w + 20f * u || o.x < -20f * u) return
-        val alpha = if (o.hit && o.kind != 4) 130 else 255
+        val alphaV = if (o.hit && o.kind != 4) 130 else 255
         val top = groundY - o.h
+        shadow(c, o.x + o.w / 2f, o.w * 0.7f, 0f)
         rect.set(o.x, top, o.x + o.w, groundY)
         when (o.kind) {
             0 -> {
-                paint.color = Color.argb(alpha, 210, 40, 30)
+                paint.color = Color.argb(alphaV, 200, 36, 28)
                 c.drawRoundRect(rect, u, u, paint)
-                paint.color = Color.argb(alpha, 120, 20, 15)
+                paint.color = Color.argb(alphaV, 240, 80, 60)
+                c.drawRect(o.x + o.w * 0.15f, top + 0.5f * u, o.x + o.w * 0.35f, groundY - 0.5f * u, paint)
+                paint.color = Color.argb(alphaV, 120, 20, 15)
                 c.drawRect(o.x, top + o.h * 0.25f, o.x + o.w, top + o.h * 0.33f, paint)
                 c.drawRect(o.x, top + o.h * 0.67f, o.x + o.w, top + o.h * 0.75f, paint)
-                paint.color = Color.argb(alpha, 255, 220, 0)
+                paint.color = Color.argb(alphaV, 255, 220, 0)
                 c.drawCircle(o.x + o.w / 2f, top + o.h * 0.5f, 0.9f * u, paint)
             }
             1 -> {
-                paint.color = Color.argb(alpha, 150, 104, 58)
-                c.drawRect(rect, paint)
-                line.color = Color.argb(alpha, 96, 62, 30)
+                box3d(c, o.x, top, o.w, groundY, Color.rgb(160, 112, 62), 1.6f * u)
+                line.color = Color.argb(alphaV, 100, 66, 32)
                 line.strokeWidth = 0.6f * u
                 c.drawRect(rect, line)
                 c.drawLine(o.x, top, o.x + o.w, groundY, line)
                 c.drawLine(o.x + o.w, top, o.x, groundY, line)
             }
             2 -> {
-                paint.color = Color.argb(alpha, 175, 175, 170)
+                paint.color = Color.argb(alphaV, 186, 186, 180)
                 path.reset()
                 path.moveTo(o.x, groundY)
                 path.lineTo(o.x + o.w * 0.2f, top)
@@ -1318,22 +1943,28 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                 path.lineTo(o.x + o.w, groundY)
                 path.close()
                 c.drawPath(path, paint)
-                paint.color = Color.argb(alpha, 240, 120, 30)
+                paint.color = Color.argb(alphaV, 140, 140, 136)
+                path.reset()
+                path.moveTo(o.x + o.w * 0.8f, top)
+                path.lineTo(o.x + o.w, groundY)
+                path.lineTo(o.x + o.w * 0.7f, groundY)
+                path.close()
+                c.drawPath(path, paint)
+                paint.color = Color.argb(alphaV, 240, 120, 30)
                 c.drawRect(o.x + o.w * 0.2f, top + 1f * u, o.x + o.w * 0.8f, top + 2f * u, paint)
             }
             3 -> {
-                paint.color = Color.argb(alpha, 28, 28, 30)
                 val th = o.h / 3f
                 for (i in 0 until 3) {
+                    paint.color = Color.argb(alphaV, 26, 26, 28)
                     rect.set(o.x, groundY - (i + 1) * th, o.x + o.w, groundY - i * th + 0.3f * u)
                     c.drawOval(rect, paint)
+                    paint.color = Color.argb(alphaV, 60, 60, 64)
+                    rect.set(o.x + 0.6f * u, groundY - (i + 1) * th + 0.3f * u, o.x + o.w * 0.5f, groundY - (i + 1) * th + 1f * u)
+                    c.drawOval(rect, paint)
                 }
-                paint.color = Color.argb(alpha, 80, 80, 80)
-                rect.set(o.x + o.w * 0.3f, top + 0.6f * u, o.x + o.w * 0.7f, top + th - 0.6f * u)
-                c.drawOval(rect, paint)
             }
             else -> {
-                // ramp
                 path.reset()
                 path.moveTo(o.x, groundY)
                 path.lineTo(o.x + o.w, top)
@@ -1342,12 +1973,12 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                 paint.color = Color.rgb(40, 44, 52)
                 c.drawPath(path, paint)
                 line.color = Color.rgb(255, 210, 0)
-                line.strokeWidth = 0.6f * u
+                line.strokeWidth = 0.7f * u
                 c.drawLine(o.x, groundY, o.x + o.w, top, line)
                 line.color = NEON
                 line.strokeWidth = 0.4f * u
                 c.drawLine(o.x + o.w, top, o.x + o.w, groundY, line)
-                chevron(c, o.x + o.w * 0.62f, groundY - o.h * 0.35f, 1.2f * u, true, Color.rgb(255, 210, 0))
+                arrowIcon(c, o.x + o.w * 0.68f, groundY - o.h * 0.38f, 1.3f * u, true, Color.rgb(255, 210, 0))
             }
         }
     }
@@ -1357,10 +1988,15 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         val bob = sin(time * 5f + p.x) * 1f * u
         if (p.kind == P_VEHICLE) {
             val t = p.vtype ?: return
-            paint.color = Color.argb(60, 0, 229, 255)
+            shadow(c, p.x, 9f * u, 0f)
+            paint.color = Color.argb(50, 0, 229, 255)
             c.drawCircle(p.x, groundY - 7f * u + bob, 12f * u, paint)
             drawVehicle(c, t, p.x, groundY + bob)
-            drawText(c, t.title(), p.x, groundY - 17f * u + bob, 3.2f * u, Color.WHITE)
+            text.textSize = 3f * u
+            val tw = text.measureText(t.title()) + 3f * u
+            rect.set(p.x - tw / 2f, groundY - 21f * u + bob, p.x + tw / 2f, groundY - 16.5f * u + bob)
+            panel(c, rect, 2f * u, PANEL, NEON)
+            drawText(c, t.title(), p.x, groundY - 17.7f * u + bob, 3f * u, Color.WHITE)
             return
         }
         val cy = groundY - 5f * u + bob
@@ -1369,7 +2005,8 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             P_GRENADE -> Color.rgb(110, 255, 140)
             else -> Color.rgb(255, 70, 90)
         }
-        paint.color = Color.argb(60, Color.red(accent), Color.green(accent), Color.blue(accent))
+        shadow(c, p.x, 3f * u, 5f * u)
+        paint.color = alpha(accent, 60)
         c.drawCircle(p.x, cy, 6f * u, paint)
         rect.set(p.x - 3.5f * u, cy - 3.5f * u, p.x + 3.5f * u, cy + 3.5f * u)
         panel(c, rect, 1.2f * u, Color.rgb(20, 26, 34), accent)
@@ -1379,14 +2016,8 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                 rect.set(p.x + i * 1.6f * u - 0.5f * u, cy - 2f * u, p.x + i * 1.6f * u + 0.5f * u, cy + 2f * u)
                 c.drawRoundRect(rect, 0.4f * u, 0.4f * u, paint)
             }
-            P_GRENADE -> {
-                c.drawCircle(p.x, cy + 0.4f * u, 1.7f * u, paint)
-                c.drawRect(p.x - 0.6f * u, cy - 2.4f * u, p.x + 0.6f * u, cy - 1f * u, paint)
-            }
-            else -> {
-                c.drawRect(p.x - 0.7f * u, cy - 2.2f * u, p.x + 0.7f * u, cy + 2.2f * u, paint)
-                c.drawRect(p.x - 2.2f * u, cy - 0.7f * u, p.x + 2.2f * u, cy + 0.7f * u, paint)
-            }
+            P_GRENADE -> grenadeIcon(c, p.x, cy, 2f * u, accent)
+            else -> heart(c, p.x, cy, 1.8f * u, accent)
         }
     }
 
@@ -1411,9 +2042,16 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         when (t) {
             VType.BIKE -> {
                 line.color = Color.rgb(20, 20, 20)
-                line.strokeWidth = 0.7f * u
+                line.strokeWidth = 0.8f * u
                 c.drawCircle(x - 4.5f * u, y - 3f * u, 3f * u, line)
                 c.drawCircle(x + 4.5f * u, y - 3f * u, 3f * u, line)
+                line.color = Color.rgb(140, 140, 140)
+                line.strokeWidth = 0.15f * u
+                for (i in 0 until 4) {
+                    val a = time * 10f + i * PI.toFloat() / 4f
+                    c.drawLine(x - 4.5f * u - cos(a) * 2.6f * u, y - 3f * u - sin(a) * 2.6f * u, x - 4.5f * u + cos(a) * 2.6f * u, y - 3f * u + sin(a) * 2.6f * u, line)
+                    c.drawLine(x + 4.5f * u - cos(a) * 2.6f * u, y - 3f * u - sin(a) * 2.6f * u, x + 4.5f * u + cos(a) * 2.6f * u, y - 3f * u + sin(a) * 2.6f * u, line)
+                }
                 line.color = t.color
                 line.strokeWidth = 0.8f * u
                 c.drawLine(x - 4.5f * u, y - 3f * u, x, y - 6f * u, line)
@@ -1427,34 +2065,40 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                 paint.color = Color.rgb(18, 18, 18)
                 c.drawCircle(x - 5f * u, y - 3.2f * u, 3.2f * u, paint)
                 c.drawCircle(x + 5f * u, y - 3.2f * u, 3.2f * u, paint)
-                paint.color = Color.rgb(150, 150, 150)
-                c.drawCircle(x - 5f * u, y - 3.2f * u, 1.2f * u, paint)
-                c.drawCircle(x + 5f * u, y - 3.2f * u, 1.2f * u, paint)
+                paint.color = Color.rgb(170, 170, 176)
+                c.drawCircle(x - 5f * u, y - 3.2f * u, 1.3f * u, paint)
+                c.drawCircle(x + 5f * u, y - 3.2f * u, 1.3f * u, paint)
+                paint.color = Color.rgb(60, 60, 64)
+                c.drawRect(x - 3f * u, y - 5f * u, x + 2f * u, y - 2.5f * u, paint)
                 paint.color = t.color
                 path.reset()
-                path.moveTo(x - 6f * u, y - 5f * u)
+                path.moveTo(x - 6.5f * u, y - 5f * u)
                 path.lineTo(x - 3f * u, y - 8.5f * u)
-                path.lineTo(x + 3f * u, y - 8.5f * u)
-                path.lineTo(x + 5.5f * u, y - 5f * u)
+                path.lineTo(x + 3f * u, y - 8.8f * u)
+                path.lineTo(x + 6f * u, y - 5.5f * u)
                 path.close()
                 c.drawPath(path, paint)
+                paint.color = Color.argb(90, 255, 255, 255)
+                c.drawRect(x - 2.5f * u, y - 8.3f * u, x + 2.5f * u, y - 7.8f * u, paint)
                 paint.color = Color.rgb(30, 30, 34)
-                rect.set(x - 4.5f * u, y - 9.2f * u, x + 0.5f * u, y - 7.8f * u)
+                rect.set(x - 4.5f * u, y - 9.3f * u, x + 0.5f * u, y - 7.9f * u)
                 c.drawRoundRect(rect, 0.6f * u, 0.6f * u, paint)
                 line.color = Color.rgb(60, 60, 60)
                 line.strokeWidth = 0.7f * u
                 c.drawLine(x + 3.5f * u, y - 7.5f * u, x + 5.5f * u, y - 10.5f * u, line)
                 paint.color = NEON
-                c.drawRect(x + 5f * u, y - 7f * u, x + 6f * u, y - 6f * u, paint)
+                c.drawRect(x + 5.4f * u, y - 7f * u, x + 6.4f * u, y - 6f * u, paint)
+                paint.color = Color.argb(60, 0, 229, 255)
+                c.drawCircle(x + 6f * u, y - 6.5f * u, 2f * u, paint)
             }
             VType.CAR -> {
-                paint.color = t.color
-                rect.set(x - 10f * u, y - 10f * u, x + 10f * u, y - 3f * u)
-                c.drawRoundRect(rect, 1.2f * u, 1.2f * u, paint)
-                paint.color = Color.rgb(44, 60, 36)
+                box3d(c, x - 10f * u, y - 10f * u, 20f * u, y - 3f * u, t.color, 1.8f * u)
+                paint.color = shade(t.color, 0.8f)
                 c.drawRect(x - 7f * u, y - 14f * u, x + 3f * u, y - 10f * u, paint)
                 paint.color = Color.rgb(150, 210, 235)
                 c.drawRect(x + 3f * u, y - 14f * u, x + 4.5f * u, y - 10f * u, paint)
+                paint.color = Color.rgb(30, 34, 30)
+                c.drawRect(x - 7.6f * u, y - 14.4f * u, x + 3.6f * u, y - 13.8f * u, paint)
                 paint.color = Color.rgb(18, 18, 18)
                 c.drawCircle(x - 6f * u, y - 3.2f * u, 3.2f * u, paint)
                 c.drawCircle(x + 6f * u, y - 3.2f * u, 3.2f * u, paint)
@@ -1463,6 +2107,8 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                 c.drawCircle(x + 6f * u, y - 3.2f * u, 1.2f * u, paint)
                 paint.color = Color.rgb(255, 240, 150)
                 c.drawRect(x + 9f * u, y - 9f * u, x + 10.2f * u, y - 7.5f * u, paint)
+                paint.color = Color.argb(60, 255, 240, 150)
+                c.drawCircle(x + 11f * u, y - 8.2f * u, 3f * u, paint)
                 paint.color = Color.rgb(30, 30, 30)
                 c.drawRect(x - 10.5f * u, y - 6f * u, x + 10.5f * u, y - 5f * u, paint)
             }
@@ -1471,11 +2117,10 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
 
     /**
      * Modern commando. mode: 0 stand, 1 run, 2 crouch, 3 sitting (riding)
-     * returns nothing; stores muzzle position when player = true
      */
     private fun drawCommando(
         c: Canvas, x: Float, feet: Float, s: Float, dir: Float, enemy: Boolean, boss: Boolean,
-        phase: Float, mode: Int, aimToX: Float?, aimToY: Float?, gunLen: Float, flashWhite: Boolean
+        phase: Float, mode: Int, gunLen: Float, flashWhite: Boolean, gunLevel: Boolean
     ) {
         val k = u * s
         val suit = when {
@@ -1487,7 +2132,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         val suitDark = when {
             boss -> Color.rgb(30, 30, 34)
             enemy -> Color.rgb(112, 92, 62)
-            else -> Color.rgb(22, 25, 30)
+            else -> Color.rgb(20, 23, 28)
         }
         val vest = when {
             boss -> Color.rgb(70, 70, 74)
@@ -1507,25 +2152,25 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         val drop = if (mode == 2) 4.8f * k else 0f
         val hipX = x
         val hipY = if (mode == 3) feet - 0.5f * k else feet - 6.9f * k + drop - bob
-        val L = 3.5f * k
+        val legL = 3.5f * k
 
-        // legs
         line.strokeWidth = 1.7f * k
         fun leg(p: Float, back: Boolean) {
             line.color = if (back) suitDark else suit
-            var kx: Float
-            var ky: Float
-            var fx: Float
-            var fy: Float
+            line.strokeWidth = 1.7f * k
+            val kx: Float
+            val ky: Float
+            val fx: Float
+            val fy: Float
             when (mode) {
                 1 -> {
                     val a1 = sin(p) * 0.65f
                     val bend = 0.25f + max(0f, sin(p + 1.7f)) * 1.1f
                     val a2 = a1 - bend
-                    kx = hipX + dir * sin(a1) * L
-                    ky = hipY + cos(a1) * L
-                    fx = kx + dir * sin(a2) * L
-                    fy = ky + cos(a2) * L
+                    kx = hipX + dir * sin(a1) * legL
+                    ky = hipY + cos(a1) * legL
+                    fx = kx + dir * sin(a2) * legL
+                    fy = ky + cos(a2) * legL
                 }
                 2 -> {
                     if (back) {
@@ -1542,7 +2187,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                 }
                 else -> {
                     val off = if (back) -0.9f else 0.9f
-                    kx = hipX + dir * off * 0.5f * k; ky = hipY + L
+                    kx = hipX + dir * off * 0.5f * k; ky = hipY + legL
                     fx = hipX + dir * off * k; fy = feet
                 }
             }
@@ -1556,10 +2201,8 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         }
         leg(phase + PI.toFloat(), true)
 
-        // torso
         val shX = hipX + dir * sin(lean) * 6f * k
         val shY = hipY - cos(lean) * 6f * k
-        // backpack
         line.color = suitDark
         line.strokeWidth = 2.6f * k
         c.drawLine(hipX - dir * 2.2f * k, hipY - 1.6f * k, shX - dir * 2.4f * k, shY + 0.8f * k, line)
@@ -1568,12 +2211,10 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         c.drawLine(hipX, hipY, shX, shY, line)
         line.color = vest
         line.strokeWidth = 4.8f * k
-        val vx0 = hipX + (shX - hipX) * 0.25f
-        val vy0 = hipY + (shY - hipY) * 0.25f
-        val vx1 = hipX + (shX - hipX) * 0.85f
-        val vy1 = hipY + (shY - hipY) * 0.85f
-        c.drawLine(vx0, vy0, vx1, vy1, line)
-        // pouches
+        c.drawLine(hipX + (shX - hipX) * 0.25f, hipY + (shY - hipY) * 0.25f, hipX + (shX - hipX) * 0.85f, hipY + (shY - hipY) * 0.85f, line)
+        line.color = Color.argb(50, 255, 255, 255)
+        line.strokeWidth = 0.8f * k
+        c.drawLine(hipX + dir * 1.6f * k + (shX - hipX) * 0.3f, hipY + (shY - hipY) * 0.3f, hipX + dir * 1.6f * k + (shX - hipX) * 0.8f, hipY + (shY - hipY) * 0.8f, line)
         paint.color = suitDark
         for (i in 0 until 3) {
             val t = 0.3f + i * 0.17f
@@ -1582,31 +2223,28 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             rect.set(px - 0.7f * k, pY - 0.6f * k, px + 0.7f * k, pY + 0.6f * k)
             c.drawRoundRect(rect, 0.25f * k, 0.25f * k, paint)
         }
-        // belt
         paint.color = Color.rgb(14, 14, 16)
         c.drawCircle(hipX, hipY, 1.3f * k, paint)
-        // patch
         paint.color = accent
         c.drawCircle(shX - dir * 0.4f * k, shY + 1.4f * k, 0.45f * k, paint)
 
         leg(phase, false)
 
-        // head
         val hx = shX + dir * 0.6f * k
         val hy = shY - 2.4f * k
         paint.color = if (enemy) Color.rgb(196, 170, 130) else Color.rgb(24, 24, 28)
         c.drawCircle(hx, hy, 1.85f * k, paint)
-        // goggles
         paint.color = accent
         rect.set(hx + (if (dir > 0) 0.2f else -2.1f) * k, hy - 0.8f * k, hx + (if (dir > 0) 2.1f else -0.2f) * k, hy + 0.1f * k)
         c.drawRoundRect(rect, 0.4f * k, 0.4f * k, paint)
-        // helmet
         paint.color = helmetC
         rect.set(hx - 2.35f * k, hy - 2.6f * k, hx + 2.35f * k, hy + 1.4f * k)
         c.drawArc(rect, 180f, 180f, true, paint)
         c.drawRect(hx - 2.4f * k, hy - 0.8f * k, hx + 2.4f * k, hy - 0.4f * k, paint)
+        paint.color = Color.argb(50, 255, 255, 255)
+        rect.set(hx - 1.6f * k, hy - 2.3f * k, hx + 0.4f * k, hy - 1.4f * k)
+        c.drawOval(rect, paint)
         if (!enemy || boss) {
-            // NVG mount + antenna
             paint.color = Color.rgb(18, 18, 20)
             rect.set(hx + dir * 1.2f * k - 0.7f * k, hy - 2.9f * k, hx + dir * 1.2f * k + 0.7f * k, hy - 1.6f * k)
             c.drawRoundRect(rect, 0.3f * k, 0.3f * k, paint)
@@ -1615,38 +2253,24 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             c.drawLine(hx - dir * 1.8f * k, hy - 1.4f * k, hx - dir * 3f * k, hy - 5f * k, line)
         }
 
-        // weapon
+        // weapon (level when firing, low-ready when running)
         val gx = shX + dir * 0.9f * k
         val gy = shY + 2.4f * k
         var ddx = dir
-        var ddy = if (running) 0.22f else 0f
-        if (aimToX != null && aimToY != null) {
-            val ax = aimToX - gx
-            val ay = aimToY - gy
-            val len = max(1f, sqrt(ax * ax + ay * ay))
-            ddx = ax / len
-            ddy = ay / len
-        } else {
-            val len = sqrt(ddx * ddx + ddy * ddy)
-            ddx /= len; ddy /= len
-        }
-        val sx0 = gx - ddx * 2.6f * k
-        val sy0 = gy - ddy * 2.6f * k
+        var ddy = if (running && !gunLevel) 0.22f else 0f
+        val len = sqrt(ddx * ddx + ddy * ddy)
+        ddx /= len; ddy /= len
         val ex = gx + ddx * gunLen * k
         val ey = gy + ddy * gunLen * k
         line.color = Color.rgb(20, 20, 22)
         line.strokeWidth = 1.7f * k
-        c.drawLine(sx0, sy0, gx + ddx * 3.2f * k, gy + ddy * 3.2f * k, line)
+        c.drawLine(gx - ddx * 2.6f * k, gy - ddy * 2.6f * k, gx + ddx * 3.2f * k, gy + ddy * 3.2f * k, line)
         line.strokeWidth = 0.75f * k
         c.drawLine(gx, gy, ex, ey, line)
-        // magazine
         line.strokeWidth = 0.9f * k
-        c.drawLine(gx + ddx * 1f * k, gy + ddy * 1f * k, gx + ddx * 1.4f * k - ddy * 0f + 0f, gy + ddy * 1.4f * k + 2f * k, line)
-        // scope
+        c.drawLine(gx + ddx * 1f * k, gy + ddy * 1f * k, gx + ddx * 1.4f * k, gy + ddy * 1.4f * k + 2f * k, line)
         line.strokeWidth = 0.7f * k
-        c.drawLine(gx + ddx * 0.6f * k + ddy * 1.2f * k, gy + ddy * 0.6f * k - ddx * dir * 1.2f * k * dir,
-            gx + ddx * 3f * k + ddy * 1.2f * k, gy + ddy * 3f * k - 1.2f * k, line)
-        // arms
+        c.drawLine(gx + ddx * 0.6f * k, gy + ddy * 0.6f * k - 1.1f * k, gx + ddx * 3f * k, gy + ddy * 3f * k - 1.1f * k, line)
         line.color = suit
         line.strokeWidth = 1.3f * k
         c.drawLine(shX, shY + 0.4f * k, gx + ddx * 0.6f * k, gy + ddy * 0.6f * k + 0.4f * k, line)
@@ -1656,22 +2280,21 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         if (!enemy) {
             muzzleX = ex
             muzzleY = ey
-            if (aimToX != null && aimToY != null) {
-                line.color = Color.argb(90, 255, 40, 40)
-                line.strokeWidth = 0.18f * k
-                c.drawLine(ex, ey, aimToX, aimToY, line)
+            if (muzzleFlashT > 0f) {
+                paint.color = Color.argb(150, 255, 150, 40)
+                c.drawCircle(ex + dir * 1f * k, ey, 1.8f * k, paint)
+                paint.color = Color.rgb(255, 240, 180)
+                c.drawCircle(ex + dir * 0.6f * k, ey, 0.8f * k, paint)
             }
         }
     }
 
     private fun drawPlayer(c: Canvas) {
-        if (invuln > 0f && state == State.PLAY && ((time * 12f).toInt() % 2 == 0)) {
-            return
-        }
         val v = vehicle
+        shadow(c, playerX, if (v != null) 9f * u else 4f * u, groundY - py)
+        if (invuln > 0f && state == State.PLAY && ((time * 12f).toInt() % 2 == 0)) return
         if (v != null) drawVehicle(c, v, playerX, py)
         val crouch = crouching()
-        val aiming = aimT > 0f || (inCover && exposedT > 0f)
         val active = state == State.PLAY || state == State.MENU || state == State.SETTINGS || state == State.ARMORY
         val mode = when {
             v != null -> 3
@@ -1680,33 +2303,41 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             else -> 0
         }
         val feet = if (v != null && crouch) riderFeet() + 2f * u else riderFeet()
-        drawCommando(
-            c, playerX, feet, 1f, 1f, false, false, time * 13f, mode,
-            if (aiming) aimX else null, if (aiming) aimY else null, weapon.length, false
-        )
+        drawCommando(c, playerX, feet, 1f, 1f, false, false, time * 13f, mode, weapon.length, false, firePointer != -1 || muzzleFlashT > 0f)
     }
 
     private fun drawEnemy(c: Canvas, e: Enemy) {
         if (e.x > w + 20f * u) return
         val s = if (e.boss) 1.25f else 1f
+        if (!e.dead) shadow(c, e.x, 4f * u * s, 0f)
         c.save()
         if (e.dead) c.rotate(min(e.deadT * 300f, 90f), e.x, groundY)
-        val mode = if (e.hidden) 2 else 0
-        drawCommando(c, e.x, groundY, s, -1f, true, e.boss, 0f, mode, null, null, 8.5f, e.flash > 0f && !e.dead)
+        val mode = if (e.hidden || e.lowPose > 0f) 2 else 0
+        drawCommando(c, e.x, groundY, s, -1f, true, e.boss, 0f, mode, 8.5f, e.flash > 0f && !e.dead, true)
         c.restore()
         if (e.boss) drawBerm(c, e.x - 9f * u, 7f * u, 2)
         if (e.dead) return
         if (e.flash > 0f) {
-            paint.color = Color.rgb(255, 210, 60)
-            c.drawCircle(e.x - 10f * u * s, groundY - 11.5f * u * s, 1.4f * u, paint)
+            paint.color = Color.argb(160, 255, 140, 40)
+            val fy = if (e.lowPose > 0f) groundY - 4f * u else groundY - 11.5f * u * s
+            c.drawCircle(e.x - 10f * u * s, fy, 1.6f * u, paint)
         }
-        if (!e.hidden && e.fireT < 0.4f && e.x < w - 2f * u && e.x > playerX + 10f * u) {
-            val col = if (e.nextLow) Color.rgb(255, 70, 60) else Color.rgb(255, 220, 80)
-            drawText(c, if (e.nextLow) "▼" else "!", e.x, groundY - 21f * u * s, 4.5f * u, col)
+        val headTop = groundY - 21f * u * s
+        if (e.maxHp > 1) {
+            for (i in 0 until e.maxHp) {
+                paint.color = if (i < e.hp) Color.rgb(255, 70, 70) else Color.argb(90, 255, 255, 255)
+                val px = e.x - (e.maxHp - 1) * 1.4f * u + i * 2.8f * u
+                rect.set(px - 1.1f * u, headTop, px + 1.1f * u, headTop + 0.9f * u)
+                c.drawRoundRect(rect, 0.4f * u, 0.4f * u, paint)
+            }
         }
-        if (e.boss) {
-            drawText(c, tr("فرمانده", "Commander"), e.x, groundY - 25f * u, 2.8f * u, Color.rgb(255, 120, 110))
+        if (!e.hidden && e.fireT < 0.45f && e.x < w - 2f * u && e.x > playerX + 12f * u) {
+            // warning: down arrow = crouch, up arrow = jump
+            val col = if (e.nextLow) Color.rgb(255, 210, 0) else Color.rgb(255, 80, 70)
+            roundButton(c, e.x, headTop - 4.5f * u, 2.6f * u, col, true)
+            arrowIcon(c, e.x, headTop - 4.5f * u, 1.5f * u, e.nextLow, Color.WHITE)
         }
+        if (e.boss) drawText(c, tr("فرمانده", "Commander"), e.x, groundY - 27f * u, 2.8f * u, Color.rgb(255, 120, 110))
     }
 
     private fun drawBerm(c: Canvas, bx0: Float, width: Float, rows: Int) {
@@ -1715,6 +2346,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         val bagH = 3.2f * u
         line.color = Color.rgb(110, 92, 56)
         line.strokeWidth = 0.3f * u
+        shadow(c, bx0 + width / 2f, width * 0.6f, 0f)
         for (row in 0 until rows) {
             val y = groundY - (row + 1) * 3f * u
             var bx = bx0 + row * 1f * u + (if (row % 2 == 1) 2.5f * u else 0f)
@@ -1723,6 +2355,9 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                 rect.set(bx, y, bx + bagW, y + bagH)
                 paint.color = Color.rgb(184, 164, 112)
                 c.drawRoundRect(rect, 1.2f * u, 1.2f * u, paint)
+                paint.color = Color.rgb(206, 188, 136)
+                rect2.set(bx + 0.6f * u, y + 0.4f * u, bx + bagW - 0.8f * u, y + 1.3f * u)
+                c.drawRoundRect(rect2, 0.6f * u, 0.6f * u, paint)
                 c.drawRoundRect(rect, 1.2f * u, 1.2f * u, line)
                 bx += bagW
             }
@@ -1732,21 +2367,18 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
     // ---------------------------------------------------------------- HUD & screens
 
     private fun drawHud(c: Canvas, bio: Biome) {
-        // top-left: health + stage
         rect.set(2.5f * u, 2.5f * u, 2.5f * u + 6f * u * maxHearts + 4f * u, 11f * u)
         panel(c, rect, 2f * u, PANEL, Color.argb(90, 0, 229, 255))
         for (i in 0 until maxHearts) {
             heart(c, 6.5f * u + i * 6f * u, 6.6f * u, 1.7f * u, if (i < hearts) Color.rgb(255, 60, 80) else Color.argb(90, 255, 255, 255))
         }
-        drawText(c, tr("مرحله ", "Stage ") + stage() + " • " + bio.title(), 3f * u, 15.5f * u, 3f * u, Color.WHITE, Paint.Align.LEFT)
+        drawText(c, tr("مرحله ", "Stage ") + stage() + " • " + bio.title() + " • " + diffName(), 3f * u, 15.5f * u, 2.8f * u, Color.WHITE, Paint.Align.LEFT)
 
-        // top-center: score
         rect.set(w / 2f - 22f * u, 2.5f * u, w / 2f + 22f * u, 14f * u)
         panel(c, rect, 3f * u, PANEL, Color.argb(90, 0, 229, 255))
         drawText(c, score().toString(), w / 2f, 8.6f * u, 5.2f * u, Color.WHITE)
         drawText(c, (dist - distStart).toInt().toString() + tr(" متر  •  ", " m  •  ") + kills + tr(" هدف", " kills"), w / 2f, 12.4f * u, 2.6f * u, Color.argb(200, 200, 230, 255))
 
-        // vehicle bar
         val v = vehicle
         if (v != null) {
             val bw = 30f * u
@@ -1759,59 +2391,51 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         }
 
         // pause
-        paint.color = PANEL
-        c.drawCircle(pauseCx(), pauseCy(), 4.5f * u, paint)
+        roundButton(c, pauseCx(), pauseCy(), 4.5f * u, NEON, false)
         paint.color = Color.WHITE
-        c.drawRect(pauseCx() - 1.6f * u, pauseCy() - 1.8f * u, pauseCx() - 0.5f * u, pauseCy() + 1.8f * u, paint)
-        c.drawRect(pauseCx() + 0.5f * u, pauseCy() - 1.8f * u, pauseCx() + 1.6f * u, pauseCy() + 1.8f * u, paint)
+        rect2.set(pauseCx() - 1.7f * u, pauseCy() - 1.8f * u, pauseCx() - 0.5f * u, pauseCy() + 1.8f * u)
+        c.drawRoundRect(rect2, 0.3f * u, 0.3f * u, paint)
+        rect2.set(pauseCx() + 0.5f * u, pauseCy() - 1.8f * u, pauseCx() + 1.7f * u, pauseCy() + 1.8f * u)
+        c.drawRoundRect(rect2, 0.3f * u, 0.3f * u, paint)
         drawText(c, tr("رکورد ", "Best ") + best, pauseCx() - 6f * u, pauseCy() + 1.2f * u, 2.8f * u, Color.argb(200, 255, 255, 255), Paint.Align.RIGHT)
 
-        // weapon panel
+        // weapon panel (ammo)
         weaponPanel(rect)
         panel(c, rect, 2.5f * u, PANEL, weapon.color)
         val i = weapon.ordinal
-        drawText(c, weapon.title(), rect.right - 2.5f * u, rect.top + 4.8f * u, 3f * u, weapon.color, Paint.Align.RIGHT)
+        drawGunIcon(c, rect.left + 9f * u, rect.centerY(), 13f * u, weapon, weapon.color)
+        drawText(c, weapon.title(), rect.right - 2.5f * u, rect.top + 4.6f * u, 2.9f * u, weapon.color, Paint.Align.RIGHT)
         val res = if (reserve[i] < 0) "∞" else reserve[i].toString()
         val ammoText = if (reloadT > 0f) tr("خشاب‌گذاری...", "Reloading...") else mags[i].toString() + " / " + res
         drawText(c, ammoText, rect.right - 2.5f * u, rect.bottom - 2.2f * u, 3.6f * u, Color.WHITE, Paint.Align.RIGHT)
-        drawText(c, "⇄", rect.left + 4f * u, rect.centerY() + 1.6f * u, 4.5f * u, Color.argb(200, 255, 255, 255))
         if (reloadT > 0f) {
             val p = 1f - reloadT / weapon.reload
-            val pr = RectF(rect.left + 8f * u, rect.bottom - 1.2f * u, rect.left + 8f * u + (rect.width() - 10f * u) * p, rect.bottom - 0.6f * u)
             paint.color = weapon.color
-            c.drawRect(pr, paint)
+            c.drawRect(rect.left + 2f * u, rect.bottom - 1.2f * u, rect.left + 2f * u + (rect.width() - 4f * u) * p, rect.bottom - 0.6f * u, paint)
         }
 
-        // grenade
-        paint.color = PANEL
-        c.drawCircle(grenadeCx(), grenadeCy(), btnR(), paint)
-        line.color = Color.rgb(110, 255, 140)
-        line.strokeWidth = 0.3f * u
-        c.drawCircle(grenadeCx(), grenadeCy(), btnR(), line)
-        paint.color = Color.rgb(110, 255, 140)
-        c.drawCircle(grenadeCx(), grenadeCy() + 0.5f * u, 2.2f * u, paint)
-        c.drawRect(grenadeCx() - 0.8f * u, grenadeCy() - 2.8f * u, grenadeCx() + 0.8f * u, grenadeCy() - 1.4f * u, paint)
-        drawText(c, "×$grenades", grenadeCx(), grenadeCy() + 5.6f * u, 2.6f * u, Color.WHITE)
+        // weapon picker button (right side)
+        roundButton(c, pickCx(), pickCy(), btnR(), weapon.color, false)
+        drawGunIcon(c, pickCx(), pickCy() - 0.8f * u, 8.5f * u, weapon, Color.WHITE)
+        drawText(c, tr("اسلحه", "Weapon"), pickCx(), pickCy() + 4.6f * u, 2.3f * u, Color.argb(220, 255, 255, 255))
 
-        // jump & crouch
+        // left column: grenade, jump, crouch
+        roundButton(c, grenadeCx(), grenadeCy(), btnR(), Color.rgb(110, 255, 140), false)
+        grenadeIcon(c, grenadeCx(), grenadeCy() - 0.8f * u, 2.4f * u, Color.rgb(110, 255, 140))
+        drawText(c, tr("نارنجک ", "Grenade ") + "×" + grenades, grenadeCx(), grenadeCy() + 4.6f * u, 2.2f * u, Color.WHITE)
         if (!inCover) {
-            paint.color = PANEL
-            c.drawCircle(jumpCx(), jumpCy(), btnR(), paint)
-            line.color = Color.argb(160, 0, 229, 255)
-            line.strokeWidth = 0.3f * u
-            c.drawCircle(jumpCx(), jumpCy(), btnR(), line)
-            chevron(c, jumpCx(), jumpCy() - 0.5f * u, 2.2f * u, true, Color.WHITE)
-            drawText(c, tr("پرش", "Jump"), jumpCx(), jumpCy() + 4.2f * u, 2.3f * u, Color.argb(200, 255, 255, 255))
+            roundButton(c, jumpCx(), jumpCy(), btnR(), NEON, false)
+            arrowIcon(c, jumpCx(), jumpCy() - 0.8f * u, 2.3f * u, true, Color.WHITE)
+            drawText(c, tr("پرش", "Jump"), jumpCx(), jumpCy() + 4.6f * u, 2.3f * u, Color.argb(220, 255, 255, 255))
         }
-        paint.color = if (crouchPointer != -1) Color.argb(200, 0, 229, 255) else PANEL
-        c.drawCircle(crouchCx(), crouchCy(), btnR(), paint)
-        line.color = Color.argb(160, 0, 229, 255)
-        line.strokeWidth = 0.3f * u
-        c.drawCircle(crouchCx(), crouchCy(), btnR(), line)
-        chevron(c, crouchCx(), crouchCy() - 0.8f * u, 2.2f * u, false, Color.WHITE)
-        drawText(c, tr("خیز", "Crouch"), crouchCx(), crouchCy() + 4.2f * u, 2.3f * u, Color.argb(200, 255, 255, 255))
+        roundButton(c, crouchCx(), crouchCy(), btnR(), NEON, crouchPointer != -1)
+        arrowIcon(c, crouchCx(), crouchCy() - 0.6f * u, 2.3f * u, false, Color.WHITE)
+        drawText(c, tr("خیز", "Crouch"), crouchCx(), crouchCy() + 4.6f * u, 2.3f * u, Color.argb(220, 255, 255, 255))
 
-        // toast
+        if (stateT < 6f && state == State.PLAY) {
+            drawText(c, tr("انگشتت رو روی صفحه نگه دار تا شلیک کنی", "Hold anywhere to fire"), w / 2f, h * 0.62f, 3f * u, Color.argb(200, 255, 255, 255))
+        }
+
         if (messageT > 0f) {
             val a = min(1f, messageT)
             text.textSize = 4.2f * u
@@ -1827,47 +2451,77 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         c.drawRect(0f, 0f, w, h, paint)
     }
 
+    private fun drawPicker(c: Canvas) {
+        dim(c, 150)
+        drawText(c, tr("انتخاب اسلحه", "Choose weapon"), w / 2f, h * 0.24f, 5.5f * u, Color.WHITE)
+        val all = Weapon.values()
+        val gap = 3f * u
+        val cw = min(34f * u, (w * 0.85f - gap * 3) / 4f)
+        val total = cw * 4 + gap * 3
+        var x = w / 2f - total / 2f
+        val top = h * 0.3f
+        val ch = 30f * u
+        for (wp in all) {
+            val r = RectF(x, top, x + cw, top + ch)
+            val unlocked = isUnlocked(wp)
+            val sel = wp == weapon
+            buttons.add(UiBtn(50 + wp.ordinal, RectF(r)))
+            panel(c, r, 3f * u, if (sel) Color.argb(220, 10, 40, 50) else PANEL, if (sel) wp.color else Color.argb(90, 255, 255, 255))
+            drawGunIcon(c, r.centerX(), top + 9f * u, cw * 0.7f, wp, if (unlocked) wp.color else Color.GRAY)
+            drawText(c, wp.title(), r.centerX(), top + 19f * u, 3.2f * u, if (unlocked) Color.WHITE else Color.GRAY)
+            val res = if (reserve[wp.ordinal] < 0) "∞" else (reserve[wp.ordinal] + mags[wp.ordinal]).toString()
+            val sub = if (unlocked) tr("فشنگ ", "Ammo ") + res else tr("امتیاز ", "Score ") + wp.unlock
+            drawText(c, sub, r.centerX(), top + 25f * u, 2.6f * u, if (unlocked) Color.argb(220, 220, 230, 255) else Color.GRAY)
+            x += cw + gap
+        }
+        drawText(c, tr("بیرون کادرها بزن تا برگردی", "Tap outside to close"), w / 2f, top + ch + 7f * u, 2.8f * u, Color.argb(190, 255, 255, 255))
+    }
+
     private fun drawMenu(c: Canvas) {
-        dim(c, 140)
-        drawText(c, tr("عملیات ویژه", "SPECIAL OPS"), w / 2f, h * 0.15f, 3.6f * u, NEON)
-        drawText(c, tr("تک‌تیرانداز دونده", "SNIPER RUN"), w / 2f, h * 0.29f, 11f * u, Color.WHITE)
-        val bw = 46f * u
-        val bh = 10f * u
-        rect.set(w / 2f - bw / 2f, h * 0.38f, w / 2f + bw / 2f, h * 0.38f + bh)
+        dim(c, 130)
+        drawText(c, tr("عملیات ویژه", "SPECIAL OPS"), w / 2f, h * 0.13f, 3.6f * u, NEON)
+        drawText(c, tr("تک‌تیرانداز دونده", "SNIPER RUN"), w / 2f, h * 0.26f, 10.5f * u, Color.WHITE)
+        val bw = 48f * u
+        val bh = 9.5f * u
+        val gap = 2.6f * u
+        var y = h * 0.33f
+        rect.set(w / 2f - bw / 2f, y, w / 2f + bw / 2f, y + bh)
         button(c, 1, rect, tr("شروع عملیات", "START MISSION"), NEON, true)
-        rect.set(w / 2f - bw / 2f, h * 0.38f + bh + 3f * u, w / 2f + bw / 2f, h * 0.38f + 2 * bh + 3f * u)
+        y += bh + gap
+        val half = (bw - gap) / 2f
+        rect.set(w / 2f - bw / 2f, y, w / 2f - bw / 2f + half, y + bh)
+        button(c, 5, rect, tr("سرعت: ", "Speed: ") + speedName(), Color.rgb(255, 200, 40))
+        rect.set(w / 2f + bw / 2f - half, y, w / 2f + bw / 2f, y + bh)
+        button(c, 6, rect, tr("سختی: ", "Level: ") + diffName(), Color.rgb(110, 255, 140))
+        y += bh + gap
+        rect.set(w / 2f - bw / 2f, y, w / 2f + bw / 2f, y + bh)
         button(c, 2, rect, tr("اسلحه‌ها", "Armory"))
-        rect.set(w / 2f - bw / 2f, h * 0.38f + 2 * bh + 6f * u, w / 2f + bw / 2f, h * 0.38f + 3 * bh + 6f * u)
+        y += bh + gap
+        rect.set(w / 2f - bw / 2f, y, w / 2f + bw / 2f, y + bh)
         button(c, 3, rect, tr("تنظیمات", "Settings"))
-        drawText(c, tr("رکورد: ", "Best: ") + best + "   •   " + tr("اسلحه: ", "Weapon: ") + selectedWeapon.title(), w / 2f, h * 0.95f, 3f * u, Color.argb(210, 255, 255, 255))
+        drawText(c, tr("رکورد: ", "Best: ") + best + "   •   " + tr("اسلحه: ", "Weapon: ") + selectedWeapon.title(), w / 2f, h * 0.97f, 2.8f * u, Color.argb(210, 255, 255, 255))
     }
 
     private fun drawSettings(c: Canvas) {
         dim(c, 190)
-        drawText(c, tr("تنظیمات", "Settings"), w / 2f, h * 0.13f, 7f * u, Color.WHITE)
-        val diffName = when (difficulty) {
-            0 -> tr("آسان", "Easy")
-            1 -> tr("معمولی", "Normal")
-            else -> tr("سخت", "Hard")
-        }
+        drawText(c, tr("تنظیمات", "Settings"), w / 2f, h * 0.12f, 6.5f * u, Color.WHITE)
         val stageName = (startStage + 1).toString() + " • " + Biome.values()[startStage].title()
         val rows = listOf(
-            20 to (tr("سختی", "Difficulty") + ":  " + diffName),
+            20 to (tr("سختی", "Difficulty") + ":  " + diffName()),
+            25 to (tr("سرعت", "Speed") + ":  " + speedName()),
             21 to (tr("مرحله شروع", "Start stage") + ":  " + stageName),
             22 to (tr("زبان", "Language") + ":  " + if (lang == 0) "فارسی" else "English"),
-            23 to (tr("لرزش", "Vibration") + ":  " + if (vibrateOn) tr("روشن", "On") else tr("خاموش", "Off")),
-            24 to (tr("کمک نشانه‌گیری", "Aim assist") + ":  " + if (aimAssist) tr("روشن", "On") else tr("خاموش", "Off"))
+            23 to (tr("لرزش", "Vibration") + ":  " + if (vibrateOn) tr("روشن", "On") else tr("خاموش", "Off"))
         )
         val bw = 70f * u
-        var y = h * 0.2f
+        var y = h * 0.18f
         for ((id, label) in rows) {
-            rect.set(w / 2f - bw / 2f, y, w / 2f + bw / 2f, y + 9f * u)
+            rect.set(w / 2f - bw / 2f, y, w / 2f + bw / 2f, y + 8.6f * u)
             button(c, id, rect, label)
-            y += 11.5f * u
+            y += 10.8f * u
         }
-        rect.set(w / 2f - 18f * u, y + 1f * u, w / 2f + 18f * u, y + 10f * u)
+        rect.set(w / 2f - 18f * u, y + 0.5f * u, w / 2f + 18f * u, y + 9.5f * u)
         button(c, 4, rect, tr("ذخیره و بازگشت", "Save & back"), NEON, true)
-        drawText(c, tr("روی هر گزینه بزن تا عوض بشه", "Tap an option to change it"), w / 2f, h * 0.97f, 2.6f * u, Color.argb(170, 255, 255, 255))
     }
 
     private fun drawArmory(c: Canvas) {
@@ -1888,9 +2542,15 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             panel(c, r, 3f * u, if (sel) Color.argb(200, 10, 40, 50) else PANEL, if (sel) wp.color else Color.argb(80, 255, 255, 255))
             drawGunIcon(c, r.centerX(), top + 13f * u, cw * 0.75f, wp, if (unlocked) wp.color else Color.GRAY)
             drawText(c, wp.title(), r.centerX(), top + 26f * u, 3.4f * u, if (unlocked) Color.WHITE else Color.GRAY)
-            drawText(c, tr("یک‌ضرب", "One-shot kill"), r.centerX(), top + 31.5f * u, 2.4f * u, Color.rgb(255, 120, 110))
-            drawText(c, tr("خشاب ", "Mag ") + wp.mag + (if (wp.auto) tr(" • رگبار", " • Auto") else ""), r.centerX(), top + 36f * u, 2.4f * u, Color.argb(220, 220, 230, 255))
-            val rate = (1f / wp.cooldown).coerceAtMost(20f) / 20f
+            val power = when (wp.damage) {
+                1 -> tr("قدرت: کم", "Power: low")
+                2 -> tr("قدرت: متوسط", "Power: medium")
+                3 -> tr("قدرت: زیاد", "Power: high")
+                else -> tr("قدرت: یک‌ضرب", "Power: one-shot")
+            }
+            drawText(c, power, r.centerX(), top + 31.5f * u, 2.4f * u, Color.rgb(255, 120, 110))
+            drawText(c, tr("خشاب ", "Mag ") + wp.mag + (if (wp.pellets > 1) tr(" • ۳ ساچمه", " • 3 pellets") else ""), r.centerX(), top + 36f * u, 2.4f * u, Color.argb(220, 220, 230, 255))
+            val rate = (1f / wp.cooldown).coerceAtMost(17f) / 17f
             rect.set(r.left + 3f * u, top + 39.5f * u, r.right - 3f * u, top + 40.7f * u)
             panel(c, rect, 0.6f * u, Color.argb(120, 255, 255, 255), 0)
             rect.set(r.left + 3f * u, top + 39.5f * u, r.left + 3f * u + (r.width() - 6f * u) * max(0.08f, rate), top + 40.7f * u)
@@ -1910,40 +2570,37 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
     private fun drawGunIcon(c: Canvas, cx: Float, cy: Float, len: Float, wp: Weapon, color: Int) {
         paint.color = color
         val l = cx - len / 2f
+        val s = len / 26f
         when (wp) {
             Weapon.SNIPER -> {
-                c.drawRect(l, cy - 0.6f * u, l + len, cy + 0.6f * u, paint)
-                c.drawRect(l, cy - 1.2f * u, l + len * 0.35f, cy + 2.5f * u, paint)
-                c.drawRect(l + len * 0.35f, cy - 2.6f * u, l + len * 0.6f, cy - 1.4f * u, paint)
-                c.drawRect(l + len * 0.4f, cy + 0.6f * u, l + len * 0.46f, cy + 3f * u, paint)
+                c.drawRect(l, cy - 0.6f * s * u, l + len, cy + 0.6f * s * u, paint)
+                c.drawRect(l, cy - 1.2f * s * u, l + len * 0.35f, cy + 2.5f * s * u, paint)
+                c.drawRect(l + len * 0.35f, cy - 2.6f * s * u, l + len * 0.62f, cy - 1.4f * s * u, paint)
+                c.drawRect(l + len * 0.4f, cy + 0.6f * s * u, l + len * 0.46f, cy + 3f * s * u, paint)
             }
             Weapon.ASSAULT -> {
-                c.drawRect(l, cy - 1f * u, l + len * 0.8f, cy + 1f * u, paint)
-                c.drawRect(l + len * 0.8f, cy - 0.4f * u, l + len, cy + 0.4f * u, paint)
-                c.drawRect(l, cy - 1f * u, l + len * 0.18f, cy + 2.4f * u, paint)
+                c.drawRect(l, cy - 1f * s * u, l + len * 0.8f, cy + 1f * s * u, paint)
+                c.drawRect(l + len * 0.8f, cy - 0.4f * s * u, l + len, cy + 0.4f * s * u, paint)
+                c.drawRect(l, cy - 1f * s * u, l + len * 0.18f, cy + 2.4f * s * u, paint)
                 path.reset()
-                path.moveTo(l + len * 0.45f, cy + 1f * u)
-                path.lineTo(l + len * 0.56f, cy + 1f * u)
-                path.lineTo(l + len * 0.6f, cy + 4f * u)
-                path.lineTo(l + len * 0.5f, cy + 4f * u)
+                path.moveTo(l + len * 0.45f, cy + 1f * s * u)
+                path.lineTo(l + len * 0.56f, cy + 1f * s * u)
+                path.lineTo(l + len * 0.6f, cy + 4f * s * u)
+                path.lineTo(l + len * 0.5f, cy + 4f * s * u)
                 path.close()
                 c.drawPath(path, paint)
             }
             Weapon.SHOTGUN -> {
-                c.drawRect(l, cy - 0.9f * u, l + len, cy + 0.3f * u, paint)
-                c.drawRect(l + len * 0.3f, cy + 0.3f * u, l + len * 0.85f, cy + 1.1f * u, paint)
-                c.drawRect(l, cy - 0.9f * u, l + len * 0.25f, cy + 2.6f * u, paint)
-                c.drawRect(l + len * 0.5f, cy + 1.1f * u, l + len * 0.65f, cy + 2f * u, paint)
+                c.drawRect(l, cy - 0.9f * s * u, l + len, cy + 0.3f * s * u, paint)
+                c.drawRect(l + len * 0.3f, cy + 0.3f * s * u, l + len * 0.85f, cy + 1.1f * s * u, paint)
+                c.drawRect(l, cy - 0.9f * s * u, l + len * 0.25f, cy + 2.6f * s * u, paint)
+                c.drawRect(l + len * 0.5f, cy + 1.1f * s * u, l + len * 0.65f, cy + 2f * s * u, paint)
             }
             Weapon.MACHINE -> {
-                c.drawRect(l, cy - 1.4f * u, l + len * 0.7f, cy + 1.2f * u, paint)
-                c.drawRect(l + len * 0.7f, cy - 0.5f * u, l + len, cy + 0.5f * u, paint)
-                c.drawCircle(l + len * 0.4f, cy + 2.8f * u, 1.8f * u, paint)
-                c.drawRect(l, cy - 1.4f * u, l + len * 0.15f, cy + 2.8f * u, paint)
-                line.color = color
-                line.strokeWidth = 0.4f * u
-                c.drawLine(l + len * 0.85f, cy + 0.5f * u, l + len * 0.8f, cy + 3f * u, line)
-                c.drawLine(l + len * 0.85f, cy + 0.5f * u, l + len * 0.92f, cy + 3f * u, line)
+                c.drawRect(l, cy - 1.4f * s * u, l + len * 0.7f, cy + 1.2f * s * u, paint)
+                c.drawRect(l + len * 0.7f, cy - 0.5f * s * u, l + len, cy + 0.5f * s * u, paint)
+                c.drawCircle(l + len * 0.4f, cy + 2.8f * s * u, 1.8f * s * u, paint)
+                c.drawRect(l, cy - 1.4f * s * u, l + len * 0.15f, cy + 2.8f * s * u, paint)
             }
         }
     }
