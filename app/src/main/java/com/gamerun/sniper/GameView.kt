@@ -31,7 +31,7 @@ import kotlin.random.Random
  */
 class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback, Runnable {
 
-    private enum class State { MENU, SETTINGS, ARMORY, PLAY, PAUSE, OVER }
+    private enum class State { MENU, SETTINGS, ARMORY, PLAY, PAUSE, OVER, LAYOUT }
 
     private enum class Biome(
         val fa: String, val en: String, val skyTop: Int, val skyBottom: Int,
@@ -95,6 +95,16 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         var t = 0f
     }
 
+    private class Platform(var x: Float, val w: Float, val top: Float) {
+        var mined = false
+    }
+
+    private class Mine(var x: Float, var y: Float, var plat: Platform?) {
+        var vy = 0f
+        var alive = true
+        var rot = 0f
+    }
+
     private class Berm(var x: Float) {
         var cleared = false
     }
@@ -111,6 +121,11 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         private val NEON = Color.rgb(0, 229, 255)
         private val PANEL = Color.argb(175, 10, 16, 26)
         private val SPEEDS = floatArrayOf(0.6f, 0.85f, 1.05f, 1.3f)
+        private const val C_GRENADE = 0
+        private const val C_JUMP = 1
+        private const val C_CROUCH = 2
+        private const val C_PICK = 3
+        private val DEFAULT_POS = floatArrayOf(10f, -42f, 10f, -24f, 25f, -10f, -10f, -28f)
     }
 
     private var thread: Thread? = null
@@ -201,6 +216,19 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
     private var muzzleX = 0f
     private var muzzleY = 0f
     private var pickerOpen = false
+    private val sound = Sound(context)
+    private var soundOn = true
+    private var musicOn = true
+    private var hudAlpha = 0.9f
+    private var hudScale = 1f
+    private val ctrlPos = DEFAULT_POS.copyOf()
+    private var dragCtrl = -1
+    private var dragPointer = -1
+    private var dtSmooth = 1f / 60f
+    private var platform: Platform? = null
+    private var nextPlatform = 0f
+    private val platforms = ArrayList<Platform>()
+    private val mines = ArrayList<Mine>()
 
     // girl in window
     private var girlIdx = NO_GIRL
@@ -226,6 +254,13 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         startStage = prefs.getInt("startStage", 0).coerceIn(0, 3)
         lang = prefs.getInt("lang", 0).coerceIn(0, 1)
         vibrateOn = prefs.getBoolean("vibrate", true)
+        soundOn = prefs.getBoolean("sound", true)
+        musicOn = prefs.getBoolean("music", true)
+        hudAlpha = prefs.getFloat("hudAlpha", 0.9f).coerceIn(0.2f, 1f)
+        hudScale = prefs.getFloat("hudScale", 1f).coerceIn(0.7f, 1.5f)
+        for (i in ctrlPos.indices) ctrlPos[i] = prefs.getFloat("ctrl$i", DEFAULT_POS[i])
+        sound.sfxOn = soundOn
+        sound.musicOn = musicOn
         unlockedMask = prefs.getInt("unlocked", 1) or 1
         selectedWeapon = Weapon.values()[prefs.getInt("weapon", 0).coerceIn(0, 3)]
         if (!isUnlocked(selectedWeapon)) selectedWeapon = Weapon.SNIPER
@@ -257,6 +292,10 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             .putInt("startStage", startStage)
             .putInt("lang", lang)
             .putBoolean("vibrate", vibrateOn)
+            .putBoolean("sound", soundOn)
+            .putBoolean("music", musicOn)
+            .putFloat("hudAlpha", hudAlpha)
+            .putFloat("hudScale", hudScale)
             .putInt("unlocked", unlockedMask)
             .putInt("weapon", selectedWeapon.ordinal)
             .apply()
@@ -290,6 +329,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         synchronized(lock) {
             if (state == State.PLAY) {
                 state = State.PAUSE
+                sound.pauseMusic()
                 firePointer = -1
                 crouchPointer = -1
                 pickerOpen = false
@@ -306,6 +346,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                 }
                 State.PAUSE -> { state = State.PLAY; true }
                 State.SETTINGS -> { saveSettings(); state = settingsReturn; true }
+                State.LAYOUT -> { saveLayout(); state = State.SETTINGS; true }
                 State.ARMORY, State.OVER -> { state = State.MENU; true }
                 State.MENU -> false
             }
@@ -345,41 +386,76 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         thread = null
     }
 
+    private fun sleepMs(ms: Long) {
+        try {
+            Thread.sleep(ms)
+        } catch (ignored: InterruptedException) {
+        }
+    }
+
     override fun run() {
+        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY)
         var last = System.nanoTime()
         while (running) {
             val now = System.nanoTime()
             var dt = (now - last) / 1_000_000_000f
             last = now
             if (dt > 0.05f) dt = 0.05f
-            synchronized(lock) { update(dt) }
-            val c = holder.lockCanvas()
+            dtSmooth += (dt - dtSmooth) * 0.25f
+            synchronized(lock) { update(dtSmooth) }
+            val surface = holder.surface
+            if (surface == null || !surface.isValid) {
+                sleepMs(8); continue
+            }
+            val hw = Build.VERSION.SDK_INT >= 26
+            val c: Canvas? = try {
+                if (hw) surface.lockHardwareCanvas() else holder.lockCanvas()
+            } catch (e: Exception) {
+                null
+            }
             if (c == null) {
-                try {
-                    Thread.sleep(5)
-                } catch (ignored: InterruptedException) {
-                }
-                continue
+                sleepMs(8); continue
             }
             try {
                 synchronized(lock) { render(c) }
             } finally {
-                holder.unlockCanvasAndPost(c)
+                try {
+                    if (hw) surface.unlockCanvasAndPost(c) else holder.unlockCanvasAndPost(c)
+                } catch (e: Exception) {
+                }
+            }
+            if (!hw) {
+                val spent = (System.nanoTime() - now) / 1_000_000L
+                if (spent < 15L) sleepMs(15L - spent)
             }
         }
     }
 
     // ---------------------------------------------------------------- HUD geometry
 
-    private fun btnR() = 7f * u
-    private fun crouchCx() = 25f * u
-    private fun crouchCy() = h - 10f * u
-    private fun jumpCx() = 10f * u
-    private fun jumpCy() = h - 24f * u
-    private fun grenadeCx() = 10f * u
-    private fun grenadeCy() = h - 42f * u
-    private fun pickCx() = w - 10f * u
-    private fun pickCy() = h - 28f * u
+    private fun btnR() = 7f * u * hudScale
+    private fun posX(i: Int): Float {
+        val v = ctrlPos[i * 2]
+        return (if (v < 0f) w + v * u else v * u).coerceIn(btnR(), w - btnR())
+    }
+    private fun posY(i: Int): Float {
+        val v = ctrlPos[i * 2 + 1]
+        return (if (v < 0f) h + v * u else v * u).coerceIn(btnR(), h - btnR())
+    }
+    private fun crouchCx() = posX(C_CROUCH)
+    private fun crouchCy() = posY(C_CROUCH)
+    private fun jumpCx() = posX(C_JUMP)
+    private fun jumpCy() = posY(C_JUMP)
+    private fun grenadeCx() = posX(C_GRENADE)
+    private fun grenadeCy() = posY(C_GRENADE)
+    private fun pickCx() = posX(C_PICK)
+    private fun pickCy() = posY(C_PICK)
+
+    private fun saveLayout() {
+        val e = prefs.edit()
+        for (i in ctrlPos.indices) e.putFloat("ctrl$i", ctrlPos[i])
+        e.putFloat("hudAlpha", hudAlpha).putFloat("hudScale", hudScale).apply()
+    }
     private fun pauseCx() = w - 7f * u
     private fun pauseCy() = 7f * u
     private fun weaponPanel(r: RectF) = r.set(w - 46f * u, h - 15f * u, w - 3f * u, h - 3f * u)
@@ -399,10 +475,22 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                     val i = ev.actionIndex
                     pointerDown(ev.getPointerId(i), ev.getX(i), ev.getY(i))
                 }
+                MotionEvent.ACTION_MOVE -> {
+                    if (state == State.LAYOUT && dragCtrl >= 0) {
+                        val i = ev.findPointerIndex(dragPointer)
+                        if (i >= 0) {
+                            val x = ev.getX(i).coerceIn(btnR(), w - btnR())
+                            val y = ev.getY(i).coerceIn(btnR(), h - btnR())
+                            ctrlPos[dragCtrl * 2] = if (x > w / 2f) (x - w) / u else x / u
+                            ctrlPos[dragCtrl * 2 + 1] = if (y > h / 2f) (y - h) / u else y / u
+                        }
+                    }
+                }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> pointerUp(ev.getPointerId(ev.actionIndex))
                 MotionEvent.ACTION_CANCEL -> {
                     firePointer = -1
                     crouchPointer = -1
+                    dragCtrl = -1
                 }
             }
         }
@@ -410,11 +498,31 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
     }
 
     private fun pointerUp(id: Int) {
+        if (id == dragPointer) {
+            dragCtrl = -1
+            dragPointer = -1
+        }
         if (id == firePointer) firePointer = -1
         if (id == crouchPointer) crouchPointer = -1
     }
 
     private fun pointerDown(id: Int, x: Float, y: Float) {
+        if (state == State.LAYOUT) {
+            for (b in buttons) {
+                if (b.r.contains(x, y)) {
+                    onButton(b.id)
+                    return
+                }
+            }
+            for (ci in 0 until 4) {
+                if (inCircle(x, y, posX(ci), posY(ci), btnR() * 1.2f)) {
+                    dragCtrl = ci
+                    dragPointer = id
+                    return
+                }
+            }
+            return
+        }
         if (state != State.PLAY || pickerOpen) {
             for (b in buttons) {
                 if (b.r.contains(x, y)) {
@@ -455,6 +563,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
 
     private fun onButton(id: Int) {
         buzz(8)
+        sound.play(Sound.CLICK, 0.5f)
         when (id) {
             1 -> reset()
             2 -> state = State.ARMORY
@@ -489,9 +598,22 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             22 -> lang = (lang + 1) % 2
             23 -> vibrateOn = !vibrateOn
             25 -> speedLevel = (speedLevel + 1) % 4
-            30 -> state = State.PLAY
+            26 -> state = State.LAYOUT
+            27 -> { soundOn = !soundOn; sound.sfxOn = soundOn }
+            28 -> {
+                musicOn = !musicOn
+                sound.musicOn = musicOn
+                if (musicOn) sound.startMusic() else sound.pauseMusic()
+            }
+            60 -> hudAlpha = (hudAlpha - 0.1f).coerceAtLeast(0.2f)
+            61 -> hudAlpha = (hudAlpha + 0.1f).coerceAtMost(1f)
+            62 -> hudScale = (hudScale - 0.1f).coerceAtLeast(0.7f)
+            63 -> hudScale = (hudScale + 0.1f).coerceAtMost(1.5f)
+            64 -> { DEFAULT_POS.copyInto(ctrlPos); hudAlpha = 0.9f; hudScale = 1f }
+            65 -> { saveLayout(); state = State.SETTINGS }
+            30 -> { state = State.PLAY; sound.startMusic() }
             31 -> { settingsReturn = State.PAUSE; state = State.SETTINGS }
-            32 -> state = State.MENU
+            32 -> { state = State.MENU; sound.stopAll() }
             40 -> reset()
             41 -> state = State.MENU
         }
@@ -502,6 +624,8 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         if (onGround) {
             vy = -107f * u
             onGround = false
+            platform = null
+            sound.play(Sound.JUMP, 0.6f)
         }
     }
 
@@ -551,6 +675,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             shots.add(Shot(sx, sy, sp, 0f, false, false, weapon.damage))
         }
         buzz(if (weapon == Weapon.SNIPER || weapon == Weapon.SHOTGUN) 18L else 5L)
+        if (weapon == Weapon.SNIPER || weapon == Weapon.SHOTGUN) sound.play(Sound.SNIPER, 0.9f) else sound.play(Sound.SHOT, 0.55f)
         if (mags[i] <= 0) startReload()
     }
 
@@ -614,6 +739,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
 
     private fun explode(x: Float, y: Float) {
         blasts.add(Blast(x, y))
+        sound.play(Sound.BOOM)
         shake = 12f
         buzz(40)
         val r = 18f * u
@@ -650,6 +776,9 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         nextObstacle = dist + 40f; nextEnemy = dist + 60f; nextPickup = dist + 140f
         nextSupply = dist + 110f; nextBerm = dist + 330f
         firePointer = -1; crouchPointer = -1; pickerOpen = false
+        platforms.clear(); mines.clear(); platform = null
+        nextPlatform = dist + 90f
+        sound.startMusic()
         girlIdx = NO_GIRL; girlNextT = 5f
         state = State.PLAY
         stateT = 0f
@@ -729,13 +858,38 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             girlIdx = NO_GIRL
         }
 
-        // player physics
+        // player physics (ground + floating platforms)
+        val prevFeet = py
         vy += 260f * u * dt
         py += vy * dt
+        val pl = platform
+        if (pl != null) {
+            if (vy < 0f || playerX < pl.x - 1f * u || playerX > pl.x + pl.w + 1f * u) {
+                platform = null
+                if (vy >= 0f) onGround = false
+            } else {
+                py = pl.top
+                vy = 0f
+                onGround = true
+            }
+        }
+        if (platform == null && vy > 0f) {
+            for (p in platforms) {
+                if (playerX >= p.x && playerX <= p.x + p.w && prevFeet <= p.top + 1f * u && py >= p.top) {
+                    py = p.top
+                    vy = 0f
+                    onGround = true
+                    platform = p
+                    landOn(p)
+                    break
+                }
+            }
+        }
         if (py >= groundY) {
             py = groundY
             vy = 0f
             onGround = true
+            platform = null
         }
         if (invuln > 0f) invuln -= dt
         if (exposedT > 0f) exposedT -= dt
@@ -787,6 +941,8 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             }
         }
         for (p in pickups) p.x -= dx
+        for (p in platforms) p.x -= dx
+        updateMines(dt, dx)
         for (s in stars) s.x -= dx
         for (b in blasts) b.x -= dx
         berm?.let { it.x -= dx }
@@ -807,6 +963,10 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         if (!inCover && berm == null) {
             if (dist >= nextBerm) {
                 spawnBerm()
+            } else if (dist >= nextPlatform) {
+                spawnPlatform()
+                nextPlatform = dist + 130f + rnd.nextFloat() * 90f
+                nextObstacle = max(nextObstacle, dist + 20f)
             } else {
                 if (dist >= nextObstacle) {
                     spawnObstacle()
@@ -867,6 +1027,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                 val sy = if (low) groundY - 3.5f * u else groundY - 11.5f * u
                 if (low) e.lowPose = 0.5f
                 shots.add(Shot(sx, sy, -bulletSpeed, 0f, true, low, 1))
+                sound.play(Sound.ENEMY_SHOT, 0.35f)
                 e.flash = 0.08f
                 val lowChance = when (difficulty) {
                     0 -> if (stage() >= 4) 0.1f else 0f
@@ -923,6 +1084,16 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                     }
                 }
                 if (!s.alive) continue
+                for (m in mines) {
+                    if (m.alive && hi > m.x - 3f * u && lo < m.x + 3f * u && s.y > m.y - 6.5f * u && s.y < m.y + 0.5f * u) {
+                        m.alive = false
+                        points += 40
+                        explode(m.x, m.y - 3f * u)
+                        s.alive = false
+                        break
+                    }
+                }
+                if (!s.alive) continue
                 for (o in obstacles) {
                     if (o.kind == 0 && !o.hit && hi > o.x && lo < o.x + o.w && s.y > groundY - o.h) {
                         explode(o.x + o.w / 2f, groundY - o.h / 2f)
@@ -968,6 +1139,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             if (py0 < pTop - 4f * u || py0 > py + 4f * u) continue
             p.taken = true
             buzz(20)
+            sound.play(Sound.PICK, 0.8f)
             when (p.kind) {
                 P_VEHICLE -> {
                     val t = p.vtype ?: VType.BIKE
@@ -999,6 +1171,8 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         // cleanup
         val off = -30f * u
         obstacles.removeAll { it.x + it.w < off }
+        platforms.removeAll { it.x + it.w < off }
+        mines.removeAll { !it.alive || it.x < off }
         enemies.removeAll { it.x < off || (it.dead && it.deadT > 1.5f) }
         pickups.removeAll { it.taken || it.x < off }
         stars.removeAll { it.taken || it.x < off }
@@ -1040,6 +1214,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         if (invuln > 0f) return
         shake = 10f
         buzz(120)
+        sound.play(Sound.HIT)
         val v = vehicle
         if (v != null) {
             showMessage(v.title() + tr(" از دست رفت!", " destroyed!"))
@@ -1051,6 +1226,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         invuln = when (difficulty) { 0 -> 2.5f; 1 -> 1.3f; else -> 1f }
         if (hearts <= 0) {
             state = State.OVER
+            sound.stopAll()
             stateT = 0f
             firePointer = -1
             crouchPointer = -1
@@ -1113,6 +1289,57 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             val x = playerX + 22f * u + i * 9f * u
             val y = groundY - 26f * u - sin(i / 4f * PI.toFloat()) * 12f * u
             stars.add(Star(x, y))
+        }
+    }
+
+    private fun spawnPlatform() {
+        val pw = (34f + rnd.nextFloat() * 10f) * u
+        val top = groundY - (14f + rnd.nextFloat() * 4f) * u
+        val x = w + 6f * u
+        obstacles.removeAll { it.x > x - 14f * u }
+        val p = Platform(x, pw, top)
+        platforms.add(p)
+        obstacles.add(Obstacle(x + 2f * u, pw - 4f * u, 6f * u, 5))
+        for (i in 0 until 3) stars.add(Star(x + pw * (0.25f + i * 0.25f), top - 5f * u))
+    }
+
+    private fun landOn(p: Platform) {
+        if (p.mined) return
+        p.mined = true
+        val chance = when (difficulty) { 0 -> 0.3f; 1 -> 0.55f; else -> 0.75f }
+        if (rnd.nextFloat() < chance) {
+            val mx = min(p.x + p.w - 2f * u, w + 3f * u)
+            if (mx > playerX + 12f * u) {
+                mines.add(Mine(mx, p.top, p))
+                showMessage(tr("مین! بپر یا خیز بزن و شلیک کن", "Mine! Jump it or crouch and shoot"))
+            }
+        }
+    }
+
+    private fun updateMines(dt: Float, dx: Float) {
+        val roll = (if (difficulty == 0) 18f else if (difficulty == 1) 28f else 36f) * u
+        val top = playerTop()
+        for (m in mines) {
+            if (!m.alive) continue
+            m.x -= dx + roll * dt
+            m.rot -= roll * dt / (3f * u)
+            val pl = m.plat
+            if (pl != null) {
+                m.y = pl.top
+                if (m.x < pl.x) m.plat = null
+            } else {
+                m.vy += 260f * u * dt
+                m.y += m.vy * dt
+                if (m.y >= groundY) {
+                    m.y = groundY
+                    m.vy = 0f
+                }
+            }
+            if (abs(m.x - playerX) < 4f * u && py > m.y - 6f * u && top < m.y) {
+                m.alive = false
+                explode(m.x, m.y - 3f * u)
+                hitPlayer()
+            }
         }
     }
 
@@ -1243,6 +1470,8 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         drawGround(c, bio)
         drawNearProps(c, bio)
         for (o in obstacles) drawObstacle(c, o)
+        for (p in platforms) drawPlatform(c, p)
+        for (m in mines) drawMine(c, m)
         for (p in pickups) drawPickup(c, p)
         for (s in stars) drawStar(c, s)
         for (e in enemies) drawEnemy(c, e)
@@ -1278,7 +1507,93 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             State.SETTINGS -> drawSettings(c)
             State.ARMORY -> drawArmory(c)
             State.OVER -> { drawHud(c, bio); drawOver(c) }
+            State.LAYOUT -> drawLayout(c)
         }
+    }
+
+    private fun drawPlatform(c: Canvas, p: Platform) {
+        if (p.x > w + 10f * u || p.x + p.w < -10f * u) return
+        paint.color = Color.argb(45, 0, 0, 0)
+        rect2.set(p.x, groundY - 0.6f * u, p.x + p.w, groundY + 1f * u)
+        c.drawOval(rect2, paint)
+        // thruster glow
+        val fl = 0.7f + 0.3f * sin(time * 30f + p.x)
+        for (tx in floatArrayOf(p.x + 4f * u, p.x + p.w - 4f * u)) {
+            paint.color = Color.argb((90 * fl).toInt(), 0, 229, 255)
+            c.drawCircle(tx, p.top + 4f * u, 3f * u, paint)
+            paint.color = Color.argb(200, 180, 250, 255)
+            c.drawCircle(tx, p.top + 3.4f * u, 1f * u, paint)
+        }
+        box3d(c, p.x, p.top, p.w, p.top + 2.6f * u, Color.rgb(70, 82, 100), 2f * u)
+        line.color = NEON
+        line.strokeWidth = 0.4f * u
+        c.drawLine(p.x, p.top + 0.2f * u, p.x + p.w, p.top + 0.2f * u, line)
+        paint.color = Color.rgb(255, 200, 0)
+        var sx = p.x + 1f * u
+        while (sx < p.x + p.w - 2f * u) {
+            c.drawRect(sx, p.top + 1.4f * u, sx + 1.5f * u, p.top + 2.2f * u, paint)
+            sx += 3.5f * u
+        }
+    }
+
+    private fun drawMine(c: Canvas, m: Mine) {
+        val r = 3f * u
+        val cx = m.x
+        val cy = m.y - r
+        if (m.plat == null) {
+            paint.color = Color.argb(60, 0, 0, 0)
+            rect2.set(cx - r, groundY - 0.5f * u, cx + r, groundY + 0.8f * u)
+            c.drawOval(rect2, paint)
+        }
+        paint.color = Color.argb(80, 255, 40, 30)
+        c.drawCircle(cx, cy, r * 1.7f, paint)
+        line.color = Color.rgb(150, 20, 20)
+        line.strokeWidth = 0.7f * u
+        for (i in 0 until 8) {
+            val a = m.rot + i * PI.toFloat() / 4f
+            c.drawLine(cx + cos(a) * r * 0.8f, cy + sin(a) * r * 0.8f, cx + cos(a) * r * 1.35f, cy + sin(a) * r * 1.35f, line)
+        }
+        paint.color = Color.rgb(220, 30, 30)
+        c.drawCircle(cx, cy, r, paint)
+        paint.color = Color.rgb(255, 110, 100)
+        c.drawCircle(cx - r * 0.35f, cy - r * 0.35f, r * 0.3f, paint)
+        val blink = (time * 6f).toInt() % 2 == 0
+        paint.color = if (blink) Color.rgb(255, 255, 120) else Color.rgb(90, 10, 10)
+        c.drawCircle(cx + cos(m.rot) * r * 0.4f, cy + sin(m.rot) * r * 0.4f, 0.6f * u, paint)
+    }
+
+    private fun drawLayout(c: Canvas) {
+        dim(c, 110)
+        drawText(c, tr("آیکون‌ها رو بکش و جابه‌جا کن", "Drag the buttons to move them"), w / 2f, h * 0.12f, 4.6f * u, Color.WHITE)
+        val layer = c.saveLayerAlpha(0f, 0f, w, h, (hudAlpha * 255).toInt())
+        drawControls(c)
+        c.restoreToCount(layer)
+        for (ci in 0 until 4) {
+            line.color = if (ci == dragCtrl) Color.rgb(255, 210, 0) else Color.argb(160, 255, 255, 255)
+            line.strokeWidth = 0.3f * u
+            c.drawCircle(posX(ci), posY(ci), btnR() + 2f * u, line)
+        }
+        val bw = 13f * u
+        val bh = 8f * u
+        val cy = h * 0.2f
+        val labelW = 26f * u
+        var x = w / 2f - (bw * 4 + labelW * 2 + 6f * u) / 2f
+        rect.set(x, cy, x + bw, cy + bh); button(c, 60, rect, "−")
+        x += bw
+        drawText(c, tr("وضوح ", "Opacity ") + (hudAlpha * 100).toInt() + "%", x + labelW / 2f, cy + 5.4f * u, 3f * u, Color.WHITE)
+        x += labelW
+        rect.set(x, cy, x + bw, cy + bh); button(c, 61, rect, "+")
+        x += bw + 6f * u
+        rect.set(x, cy, x + bw, cy + bh); button(c, 62, rect, "−")
+        x += bw
+        drawText(c, tr("اندازه ", "Size ") + (hudScale * 100).toInt() + "%", x + labelW / 2f, cy + 5.4f * u, 3f * u, Color.WHITE)
+        x += labelW
+        rect.set(x, cy, x + bw, cy + bh); button(c, 63, rect, "+")
+        val y2 = h * 0.33f
+        rect.set(w / 2f - 37f * u, y2, w / 2f - 1f * u, y2 + 9f * u)
+        button(c, 64, rect, tr("پیش‌فرض", "Reset"))
+        rect.set(w / 2f + 1f * u, y2, w / 2f + 37f * u, y2 + 9f * u)
+        button(c, 65, rect, tr("ذخیره", "Save"), NEON, true)
     }
 
     private fun drawShot(c: Canvas, s: Shot) {
@@ -1964,6 +2279,36 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                     c.drawOval(rect, paint)
                 }
             }
+            5 -> {
+                // long barbed-wire fence: use the floating platform above it
+                paint.color = Color.argb(alphaV, 70, 60, 50)
+                var px = o.x
+                while (px <= o.x + o.w) {
+                    c.drawRect(px - 0.4f * u, top, px + 0.4f * u, groundY, paint)
+                    px += 6f * u
+                }
+                line.color = Color.argb(alphaV, 170, 170, 175)
+                line.strokeWidth = 0.25f * u
+                for (row in 0 until 3) {
+                    val yy = top + 0.8f * u + row * 2f * u
+                    path.reset()
+                    path.moveTo(o.x, yy)
+                    var zx = o.x
+                    var up = true
+                    while (zx < o.x + o.w) {
+                        zx += 1.5f * u
+                        path.lineTo(min(zx, o.x + o.w), yy + if (up) -0.6f * u else 0.6f * u)
+                        up = !up
+                    }
+                    c.drawPath(path, line)
+                }
+                paint.color = Color.argb(alphaV, 230, 40, 40)
+                var sx = o.x + 3f * u
+                while (sx < o.x + o.w) {
+                    c.drawRect(sx, top + 2.4f * u, sx + 1.6f * u, top + 3.4f * u, paint)
+                    sx += 12f * u
+                }
+            }
             else -> {
                 path.reset()
                 path.moveTo(o.x, groundY)
@@ -2125,25 +2470,25 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         val k = u * s
         val suit = when {
             flashWhite -> Color.WHITE
-            boss -> Color.rgb(46, 46, 52)
-            enemy -> Color.rgb(150, 126, 90)
-            else -> Color.rgb(32, 36, 42)
+            boss -> Color.rgb(132, 52, 186)
+            enemy -> Color.rgb(40, 96, 210)
+            else -> Color.rgb(214, 30, 38)
         }
         val suitDark = when {
-            boss -> Color.rgb(30, 30, 34)
-            enemy -> Color.rgb(112, 92, 62)
-            else -> Color.rgb(20, 23, 28)
+            boss -> Color.rgb(90, 32, 130)
+            enemy -> Color.rgb(26, 62, 146)
+            else -> Color.rgb(146, 18, 24)
         }
         val vest = when {
-            boss -> Color.rgb(70, 70, 74)
-            enemy -> Color.rgb(104, 84, 56)
-            else -> Color.rgb(60, 68, 56)
+            boss -> Color.rgb(52, 22, 74)
+            enemy -> Color.rgb(20, 40, 98)
+            else -> Color.rgb(96, 22, 28)
         }
         val accent = if (enemy) Color.rgb(255, 60, 60) else NEON
         val helmetC = when {
-            boss -> Color.rgb(24, 24, 26)
-            enemy -> Color.rgb(120, 100, 70)
-            else -> Color.rgb(40, 44, 48)
+            boss -> Color.rgb(44, 16, 64)
+            enemy -> Color.rgb(30, 68, 156)
+            else -> Color.rgb(160, 22, 30)
         }
 
         val running = mode == 1
@@ -2399,6 +2744,8 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         c.drawRoundRect(rect2, 0.3f * u, 0.3f * u, paint)
         drawText(c, tr("رکورد ", "Best ") + best, pauseCx() - 6f * u, pauseCy() + 1.2f * u, 2.8f * u, Color.argb(200, 255, 255, 255), Paint.Align.RIGHT)
 
+        val layer = c.saveLayerAlpha(0f, 0f, w, h, (hudAlpha * 255).toInt())
+        drawControls(c)
         // weapon panel (ammo)
         weaponPanel(rect)
         panel(c, rect, 2.5f * u, PANEL, weapon.color)
@@ -2414,23 +2761,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             c.drawRect(rect.left + 2f * u, rect.bottom - 1.2f * u, rect.left + 2f * u + (rect.width() - 4f * u) * p, rect.bottom - 0.6f * u, paint)
         }
 
-        // weapon picker button (right side)
-        roundButton(c, pickCx(), pickCy(), btnR(), weapon.color, false)
-        drawGunIcon(c, pickCx(), pickCy() - 0.8f * u, 8.5f * u, weapon, Color.WHITE)
-        drawText(c, tr("اسلحه", "Weapon"), pickCx(), pickCy() + 4.6f * u, 2.3f * u, Color.argb(220, 255, 255, 255))
-
-        // left column: grenade, jump, crouch
-        roundButton(c, grenadeCx(), grenadeCy(), btnR(), Color.rgb(110, 255, 140), false)
-        grenadeIcon(c, grenadeCx(), grenadeCy() - 0.8f * u, 2.4f * u, Color.rgb(110, 255, 140))
-        drawText(c, tr("نارنجک ", "Grenade ") + "×" + grenades, grenadeCx(), grenadeCy() + 4.6f * u, 2.2f * u, Color.WHITE)
-        if (!inCover) {
-            roundButton(c, jumpCx(), jumpCy(), btnR(), NEON, false)
-            arrowIcon(c, jumpCx(), jumpCy() - 0.8f * u, 2.3f * u, true, Color.WHITE)
-            drawText(c, tr("پرش", "Jump"), jumpCx(), jumpCy() + 4.6f * u, 2.3f * u, Color.argb(220, 255, 255, 255))
-        }
-        roundButton(c, crouchCx(), crouchCy(), btnR(), NEON, crouchPointer != -1)
-        arrowIcon(c, crouchCx(), crouchCy() - 0.6f * u, 2.3f * u, false, Color.WHITE)
-        drawText(c, tr("خیز", "Crouch"), crouchCx(), crouchCy() + 4.6f * u, 2.3f * u, Color.argb(220, 255, 255, 255))
+        c.restoreToCount(layer)
 
         if (stateT < 6f && state == State.PLAY) {
             drawText(c, tr("انگشتت رو روی صفحه نگه دار تا شلیک کنی", "Hold anywhere to fire"), w / 2f, h * 0.62f, 3f * u, Color.argb(200, 255, 255, 255))
@@ -2444,6 +2775,28 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             panel(c, rect, 4f * u, Color.argb((170 * a).toInt(), 10, 16, 26), Color.argb((200 * a).toInt(), 0, 229, 255))
             drawText(c, message, w / 2f, rect.centerY() + 1.5f * u, 4.2f * u, Color.argb((255 * a).toInt(), 255, 255, 255))
         }
+    }
+
+    private fun drawControls(c: Canvas) {
+        val sc = hudScale
+        // weapon picker button (right side)
+        roundButton(c, pickCx(), pickCy(), btnR(), weapon.color, false)
+        drawGunIcon(c, pickCx(), pickCy() - 0.8f * u, 8.5f * u * sc, weapon, Color.WHITE)
+        drawText(c, tr("اسلحه", "Weapon"), pickCx(), pickCy() + 4.6f * u * sc, 2.3f * u, Color.argb(220, 255, 255, 255))
+
+        // left column: grenade, jump, crouch
+        roundButton(c, grenadeCx(), grenadeCy(), btnR(), Color.rgb(110, 255, 140), false)
+        grenadeIcon(c, grenadeCx(), grenadeCy() - 0.8f * u, 2.4f * u * sc, Color.rgb(110, 255, 140))
+        drawText(c, tr("نارنجک ", "Grenade ") + "×" + grenades, grenadeCx(), grenadeCy() + 4.6f * u * sc, 2.2f * u, Color.WHITE)
+        if (!inCover) {
+            roundButton(c, jumpCx(), jumpCy(), btnR(), NEON, false)
+            arrowIcon(c, jumpCx(), jumpCy() - 0.8f * u, 2.3f * u * sc, true, Color.WHITE)
+            drawText(c, tr("پرش", "Jump"), jumpCx(), jumpCy() + 4.6f * u * sc, 2.3f * u, Color.argb(220, 255, 255, 255))
+        }
+        roundButton(c, crouchCx(), crouchCy(), btnR(), NEON, crouchPointer != -1)
+        arrowIcon(c, crouchCx(), crouchCy() - 0.6f * u, 2.3f * u * sc, false, Color.WHITE)
+        drawText(c, tr("خیز", "Crouch"), crouchCx(), crouchCy() + 4.6f * u * sc, 2.3f * u, Color.argb(220, 255, 255, 255))
+
     }
 
     private fun dim(c: Canvas, a: Int) {
@@ -2511,15 +2864,23 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             25 to (tr("سرعت", "Speed") + ":  " + speedName()),
             21 to (tr("مرحله شروع", "Start stage") + ":  " + stageName),
             22 to (tr("زبان", "Language") + ":  " + if (lang == 0) "فارسی" else "English"),
-            23 to (tr("لرزش", "Vibration") + ":  " + if (vibrateOn) tr("روشن", "On") else tr("خاموش", "Off"))
+            23 to (tr("لرزش", "Vibration") + ":  " + if (vibrateOn) tr("روشن", "On") else tr("خاموش", "Off")),
+            27 to (tr("صدا", "Sound") + ":  " + if (soundOn) tr("روشن", "On") else tr("خاموش", "Off")),
+            28 to (tr("موسیقی", "Music") + ":  " + if (musicOn) tr("روشن", "On") else tr("خاموش", "Off")),
+            26 to tr("چیدمان و وضوح دکمه‌ها", "Button layout & opacity")
         )
-        val bw = 70f * u
-        var y = h * 0.18f
-        for ((id, label) in rows) {
-            rect.set(w / 2f - bw / 2f, y, w / 2f + bw / 2f, y + 8.6f * u)
-            button(c, id, rect, label)
-            y += 10.8f * u
+        val bw = min(60f * u, w * 0.42f)
+        val gapX = 3f * u
+        val y0 = h * 0.18f
+        for ((n, pair) in rows.withIndex()) {
+            val col = n / 4
+            val row = n % 4
+            val x = w / 2f + (if (col == 0) -bw - gapX / 2f else gapX / 2f)
+            val y = y0 + row * 10.8f * u
+            rect.set(x, y, x + bw, y + 8.6f * u)
+            button(c, pair.first, rect, pair.second)
         }
+        val y = y0 + 4 * 10.8f * u
         rect.set(w / 2f - 18f * u, y + 0.5f * u, w / 2f + 18f * u, y + 9.5f * u)
         button(c, 4, rect, tr("ذخیره و بازگشت", "Save & back"), NEON, true)
     }
